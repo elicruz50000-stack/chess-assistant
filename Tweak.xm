@@ -2504,7 +2504,7 @@ static void handleEngineLines(const EngineLine *lines, int count, int elo,
         }
         double evUs = (myColor == 1) ? -evWhite : evWhite;
         int mateUs  = (myColor == 1) ? -cMate : cMate;
-        [extras addObject:@{"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
+        [extras addObject:@{@"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
     }
 
     double secondWhite = 0; BOOL have2nd = NO;
