@@ -1,7 +1,7 @@
 Package: com.chess.assistant
 Name: Chess Assistant
 Depends: mobilesubstrate
-Version: 2.7.0
+Version: 2.7.1
 Architecture: iphoneos-arm64
 Description: On-device chess move assistant with bundled Stockfish 18 and Komodo (all 8 personalities).
              Best-move or personality-styled suggestions from 400 to 3500 ELO, arrows on the board.

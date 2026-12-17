@@ -55,9 +55,9 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest "$DEB" \
             --title "Chess Assistant (rolling build)" \
-            --notes "Rolling dev build. Use the v2.7.0 release for the stable download." \
+            --notes "Rolling dev build. Use the v2.7.1 release for the stable download." \
             --prerelease
-          gh release view v2.7.0 >/dev/null 2>&1 \
-            || gh release create v2.7.0 "$DEB" --title "Chess Assistant v2.7.0" \
+          gh release view v2.7.1 >/dev/null 2>&1 \
+            || gh release create v2.7.1 "$DEB" --title "Chess Assistant v2.7.1" \
                  --notes "Komodo with all 8 personalities, clock-aware auto-play bot, redesigned settings panel."
-          gh release upload v2.7.0 "$DEB" --clobber || true
+          gh release upload v2.7.1 "$DEB" --clobber || true

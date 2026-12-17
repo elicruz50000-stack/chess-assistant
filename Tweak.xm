@@ -36,6 +36,7 @@
 #define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
 #define PREF_AP2ND    @"ChessAssist_AutoPlaySecondBest"
 #define PREF_AP2NDPCT @"ChessAssist_AutoPlaySecondBestPct"
+#define PREF_BOTMODE  @"ChessAssist_BotMode"
 #define PREF_CLOCKAWARE @"ChessAssist_ClockAware"
 #define PREF_CLOCKBUF   @"ChessAssist_ClockBuffer"
 #define DEFAULT_ELO  800
@@ -85,6 +86,8 @@ static NSInteger gAutoPlaySecondBestPct = 10;
 static NSString *gLastAutoPlayed = nil;
 static BOOL   gClockAware = NO;     // read the on-screen clocks and adapt timing
 static double gClockBuffer = 5.0;   // seconds to always keep in reserve
+static BOOL   gBotMode = NO;        // full-strength self-playing bot with pace control
+static double gBotBaseTime = -1.0;  // our clock at the start of the game (time control)
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -136,6 +139,7 @@ static void savePrefs(void) {
     [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
     [d setBool:gClockAware forKey:PREF_CLOCKAWARE];
     [d setDouble:gClockBuffer forKey:PREF_CLOCKBUF];
+    [d setBool:gBotMode forKey:PREF_BOTMODE];
     [d setBool:gAutoPlaySecondBest forKey:PREF_AP2ND];
     [d setInteger:gAutoPlaySecondBestPct forKey:PREF_AP2NDPCT];
     [d synchronize];
@@ -181,6 +185,7 @@ static void loadPrefs(void) {
     }
     if (gAutoPlaySecondBestPct < 0) gAutoPlaySecondBestPct = 0;
     if (gAutoPlaySecondBestPct > 50) gAutoPlaySecondBestPct = 50;
+    if ([d objectForKey:PREF_BOTMODE]) gBotMode = [d boolForKey:PREF_BOTMODE];
     if ([d objectForKey:PREF_CLOCKAWARE]) gClockAware = [d boolForKey:PREF_CLOCKAWARE];
     if ([d objectForKey:PREF_CLOCKBUF]) {
         gClockBuffer = [d doubleForKey:PREF_CLOCKBUF];
@@ -1653,6 +1658,7 @@ static void clampGeloToActiveRange(void) {
         UIStackView *apCol = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self rowTitle:@"Auto Play" control:[self switchOn:gAutoPlay sel:@selector(swAutoPlay:)]],
             [self sep],
+            [self rowTitle:@"Bot Mode" control:[self switchOn:gBotMode sel:@selector(swBotMode:)]],
             [self rowTitle:@"Clock Aware" control:[self switchOn:gClockAware sel:@selector(swClockAware:)]],
             [self rowTitle:@"Time Buffer" control:_clockBufValue],
             [self sliderRow:clockBuf],
@@ -1667,7 +1673,7 @@ static void clampGeloToActiveRange(void) {
             [self rowTitle:@"2nd Move Chance" control:[self switchOn:gAutoPlaySecondBest sel:@selector(swAutoSecondBest:)]],
             [self rowTitle:@"2nd Move %" control:_apSecondPctValue],
             [self sliderRow:apSecondPct],
-            [self lbl:@"Bot plays by itself. Clock Aware reads the clocks and speeds up when low on time; Time Buffer is seconds kept in reserve." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
+            [self lbl:@"Bot Mode: plays full GM strength by itself with natural random pacing — bullet timing detected from the clock, occasional long thinks, never flags. Ignores the ELO slider and 2nd Move Chance." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
         apCol.axis = UILayoutConstraintAxisVertical; apCol.spacing = 12;
         [_stack addArrangedSubview:[self group:apCol]];
 
@@ -1793,6 +1799,13 @@ static void clampGeloToActiveRange(void) {
 - (void)swAutoJitter:(UISwitch *)s {
     gAutoPlayJitterEnabled = s.on;
     savePrefs();
+}
+- (void)swBotMode:(UISwitch *)s {
+    gBotMode = s.on;
+    savePrefs();
+    gLastAutoPlayed = nil;
+    gBotBaseTime = -1.0;
+    dbg([NSString stringWithFormat:@"bot mode: %@", gBotMode ? @"ON (full strength, paced)" : @"OFF"]);
 }
 - (void)swAutoSecondBest:(UISwitch *)s {
     gAutoPlaySecondBest = s.on;
@@ -2338,31 +2351,45 @@ static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap
     if (snapSide < 0 || snapSide != gMyColor) { dbg(@"autoplay: not our turn, skip"); return; }
 
     NSString *chosen = bestmove;
-    if (gAutoPlaySecondBest && altMove.length >= 4 && ![altMove isEqualToString:bestmove]) {
+    if (!gBotMode && gAutoPlaySecondBest && altMove.length >= 4 && ![altMove isEqualToString:bestmove]) {
         uint32_t chance = (uint32_t)MAX(0, MIN(100, (int)gAutoPlaySecondBestPct));
         if (chance > 0 && arc4random_uniform(100) < chance) chosen = altMove;
     }
 
     double delay = gAutoPlayDelay;
-    if (gAutoPlayJitterEnabled && gAutoPlayJitterRange > 0.0) {
+
+    // bot mode: pace by detected time control, randomised every move so it
+    // never looks machine-like. Clock reading also anchors the time control.
+    double clockNow = -1.0;
+    if (gClockAware || gBotMode) {
+        readClocks(preferredBoard, &clockNow, NULL);
+        if (clockNow >= 0.0) {
+            if (gBotBaseTime < 0.0 || clockNow > gBotBaseTime) gBotBaseTime = clockNow;
+        }
+    }
+    if (gBotMode) {
+        double lo = 0.8, hi = 3.0;                       // default: long games
+        if (gBotBaseTime > 600.0)      { lo = 1.0; hi = 3.5; }  // 15+ min
+        else if (gBotBaseTime > 180.0) { lo = 0.4; hi = 1.6; }  // blitz 3-5
+        else if (gBotBaseTime > 90.0)  { lo = 0.2; hi = 0.9; }  // fast blitz
+        else                           { lo = 0.08; hi = 0.45; } // bullet
+        delay = lo + (hi - lo) * ((double)arc4random_uniform(1001) / 1000.0);
+        if (arc4random_uniform(100) < 8) delay *= 2.5;   // occasional long think
+    }
+    if (gAutoPlayJitterEnabled && !gBotMode && gAutoPlayJitterRange > 0.0) {
         double r = gAutoPlayJitterRange;
         double jit = ((double)arc4random_uniform(2001) / 1000.0 - 1.0) * r;
         delay += jit;
     }
 
-    // clock-aware bot: read the on-screen clocks and adapt our pace so we
-    // never flag — natural delay while rich on time, instant when low.
-    if (gClockAware) {
-        double mine = -1.0;
-        readClocks(preferredBoard, &mine, NULL);
-        if (mine >= 0.0) {
-            double budget = mine - gClockBuffer;
-            double capped = (budget < 0.4) ? 0.0 : MIN(delay, budget * 0.4);
-            if (mine < 20.0) capped = MIN(capped, 1.0);   // scramble mode
-            if (capped < delay) {
-                dbg([NSString stringWithFormat:@"clock aware: %.1fs on clock -> delay %.2fs", mine, capped]);
-                delay = capped;
-            }
+    // clock-aware pacing: never flag — instant when the buffer is threatened.
+    if ((gClockAware || gBotMode) && clockNow >= 0.0) {
+        double budget = clockNow - gClockBuffer;
+        double capped = (budget < 0.4) ? 0.0 : MIN(delay, budget * 0.4);
+        if (clockNow < 20.0) capped = MIN(capped, 1.0);   // scramble mode
+        if (capped < delay) {
+            dbg([NSString stringWithFormat:@"clock aware: %.1fs on clock -> delay %.2fs", clockNow, capped]);
+            delay = capped;
         }
     }
 
@@ -2666,7 +2693,7 @@ static void fetchMove(NSString *fen) {
     if (!gEnabled || !fen.length) return;
     if (!fenHasBothKings(fen)) return;
     if (!StockfishFenLegal([fen UTF8String])) { dbg(@"skip illegal pos"); return; }
-    if (isInitialStartFEN(fen)) gLastAutoPlayed = nil;
+    if (isInitialStartFEN(fen)) { gLastAutoPlayed = nil; gBotBaseTime = -1.0; }
     if ([fen isEqualToString:gLastFen]) return;
 
     if (gFetching && gLastFetch && [[NSDate date] timeIntervalSinceDate:gLastFetch] > 5.0) {
@@ -2684,21 +2711,23 @@ static void fetchMove(NSString *fen) {
     BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
 
     NSInteger depth = eloToDepth(gElo);
+    NSInteger searchElo = gElo;
+    if (gBotMode) { depth = 20; searchElo = 3500; }   // bot: full GM strength, no humanizer
     dbg([NSString stringWithFormat:@"fetch d%ld: %@", (long)depth,
          [fen substringToIndex:MIN(fen.length, 45)]]);
 
     int multipv = gTrackQuality ? MAX((int)gArrowCount, 2) : (int)gArrowCount;
-    if (gElo < 1600) multipv = MAX(multipv, 8);
-    else if (gElo < 2000) multipv = MAX(multipv, 4);
+    if (searchElo < 1600) multipv = MAX(multipv, 8);
+    else if (searchElo < 2000) multipv = MAX(multipv, 4);
 
     EngineResultBlock searchDone = ^(const EngineLine *lines, int count) {
-        handleEngineLines(lines, count, (int)gElo, snap, stmWhite, drawBoard);
+        handleEngineLines(lines, count, (int)searchElo, snap, stmWhite, drawBoard);
     };
 
     if (gEngine == ENG_KOMODO) {
         KomodoStart();
         if (KomodoAvailable()) {
-            KomodoGo([fen UTF8String], (int)depth, (int)gElo, (int)gKomodoPers, multipv, searchDone);
+            KomodoGo([fen UTF8String], (int)depth, (int)searchElo, (int)gKomodoPers, multipv, searchDone);
             return;
         }
         if (!gKomodoWarned) {
@@ -2707,7 +2736,7 @@ static void fetchMove(NSString *fen) {
             dbg(@"komodo: binary not found, falling back to stockfish");
         }
     }
-    EngineGo([fen UTF8String], (int)depth, (int)gElo, multipv, searchDone);
+    EngineGo([fen UTF8String], (int)depth, (int)searchElo, multipv, searchDone);
 }
 
 static __weak id gEngineCtrl = nil;
@@ -3952,7 +3981,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.7.0 (SF18 + Komodo)");
+    dbg(@"loaded v2.7.1 (SF18 + Komodo)");
     EngineStart();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),

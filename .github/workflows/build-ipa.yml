@@ -48,8 +48,8 @@ jobs:
           VER="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null || echo unknown)"
           rm -rf _ver
           echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
-          echo "OUT=ChessAssistant_v2.7.0_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
-          echo "output: ChessAssistant_v2.7.0_Chess${VER}_${IPA_LABEL}.ipa"
+          echo "OUT=ChessAssistant_v2.7.1_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
+          echo "output: ChessAssistant_v2.7.1_Chess${VER}_${IPA_LABEL}.ipa"
 
       - name: Download Chess Assistant .deb
         env:
@@ -75,4 +75,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload latest "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release upload v2.7.0 "$OUT" --repo "$GITHUB_REPOSITORY" --clobber || true
+          gh release upload v2.7.1 "$OUT" --repo "$GITHUB_REPOSITORY" --clobber || true
