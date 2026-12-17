@@ -36,6 +36,8 @@
 #define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
 #define PREF_AP2ND    @"ChessAssist_AutoPlaySecondBest"
 #define PREF_AP2NDPCT @"ChessAssist_AutoPlaySecondBestPct"
+#define PREF_CLOCKAWARE @"ChessAssist_ClockAware"
+#define PREF_CLOCKBUF   @"ChessAssist_ClockBuffer"
 #define DEFAULT_ELO  800
 
 static NSInteger gElo     = DEFAULT_ELO;
@@ -81,6 +83,8 @@ static double gAutoPlayJitterRange = 1.0;
 static BOOL gAutoPlaySecondBest = NO;
 static NSInteger gAutoPlaySecondBestPct = 10;
 static NSString *gLastAutoPlayed = nil;
+static BOOL   gClockAware = NO;     // read the on-screen clocks and adapt timing
+static double gClockBuffer = 5.0;   // seconds to always keep in reserve
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -130,6 +134,8 @@ static void savePrefs(void) {
     [d setBool:gShowEvalBar forKey:PREF_EVALBAR];
     [d setBool:gAutoPlayJitterEnabled forKey:PREF_APJITEN];
     [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
+    [d setBool:gClockAware forKey:PREF_CLOCKAWARE];
+    [d setDouble:gClockBuffer forKey:PREF_CLOCKBUF];
     [d setBool:gAutoPlaySecondBest forKey:PREF_AP2ND];
     [d setInteger:gAutoPlaySecondBestPct forKey:PREF_AP2NDPCT];
     [d synchronize];
@@ -175,6 +181,12 @@ static void loadPrefs(void) {
     }
     if (gAutoPlaySecondBestPct < 0) gAutoPlaySecondBestPct = 0;
     if (gAutoPlaySecondBestPct > 50) gAutoPlaySecondBestPct = 50;
+    if ([d objectForKey:PREF_CLOCKAWARE]) gClockAware = [d boolForKey:PREF_CLOCKAWARE];
+    if ([d objectForKey:PREF_CLOCKBUF]) {
+        gClockBuffer = [d doubleForKey:PREF_CLOCKBUF];
+        if (gClockBuffer < 1.0) gClockBuffer = 1.0;
+        if (gClockBuffer > 30.0) gClockBuffer = 30.0;
+    }
     if (gArrowCount < 1) gArrowCount = 1; if (gArrowCount > 3) gArrowCount = 3;
 }
 
@@ -1186,6 +1198,7 @@ static void clampGeloToActiveRange(void) {
     UILabel     *_eloTier;
     UILabel     *_apDelayValue;
     UILabel     *_apJitterValue;
+    UILabel     *_clockBufValue;
     UILabel     *_apSecondPctValue;
     UILabel     *_opValue;
 }
@@ -1628,8 +1641,21 @@ static void clampGeloToActiveRange(void) {
         [apSecondPct addTarget:self action:@selector(apSecondPctSlide:) forControlEvents:UIControlEventValueChanged];
         [apSecondPct addTarget:self action:@selector(apSecondPctDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
 
+        _clockBufValue = [self lbl:[NSString stringWithFormat:@"%.0fs", gClockBuffer]
+                             size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
+        [_clockBufValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+        UISlider *clockBuf = [[UISlider alloc] init];
+        clockBuf.minimumValue = 1.0; clockBuf.maximumValue = 30.0;
+        clockBuf.value = gClockBuffer; clockBuf.minimumTrackTintColor = CH_ACCENT;
+        [clockBuf addTarget:self action:@selector(clockBufSlide:) forControlEvents:UIControlEventValueChanged];
+        [clockBuf addTarget:self action:@selector(clockBufDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+
         UIStackView *apCol = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self rowTitle:@"Auto Play" control:[self switchOn:gAutoPlay sel:@selector(swAutoPlay:)]],
+            [self sep],
+            [self rowTitle:@"Clock Aware" control:[self switchOn:gClockAware sel:@selector(swClockAware:)]],
+            [self rowTitle:@"Time Buffer" control:_clockBufValue],
+            [self sliderRow:clockBuf],
             [self sep],
             [self rowTitle:@"Move Delay" control:_apDelayValue],
             [self sliderRow:apDelay],
@@ -1641,7 +1667,7 @@ static void clampGeloToActiveRange(void) {
             [self rowTitle:@"2nd Move Chance" control:[self switchOn:gAutoPlaySecondBest sel:@selector(swAutoSecondBest:)]],
             [self rowTitle:@"2nd Move %" control:_apSecondPctValue],
             [self sliderRow:apSecondPct],
-            [self lbl:@"Wait after opponent's move before auto playing." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
+            [self lbl:@"Bot plays by itself. Clock Aware reads the clocks and speeds up when low on time; Time Buffer is seconds kept in reserve." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
         apCol.axis = UILayoutConstraintAxisVertical; apCol.spacing = 12;
         [_stack addArrangedSubview:[self group:apCol]];
 
@@ -1771,6 +1797,24 @@ static void clampGeloToActiveRange(void) {
 - (void)swAutoSecondBest:(UISwitch *)s {
     gAutoPlaySecondBest = s.on;
     savePrefs();
+}
+- (void)swClockAware:(UISwitch *)s {
+    gClockAware = s.on;
+    savePrefs();
+    dbg([NSString stringWithFormat:@"clock aware: %@", gClockAware ? @"ON" : @"OFF"]);
+}
+- (void)clockBufSlide:(UISlider *)s {
+    NSInteger v = (NSInteger)lround(s.value);
+    if (v < 1) v = 1; if (v > 30) v = 30;
+    s.value = (float)v;
+    _clockBufValue.text = [NSString stringWithFormat:@"%.0fs", (double)v];
+}
+- (void)clockBufDone:(UISlider *)s {
+    NSInteger v = (NSInteger)lround(s.value);
+    if (v < 1) v = 1; if (v > 30) v = 30;
+    gClockBuffer = (double)v;
+    savePrefs();
+    dbg([NSString stringWithFormat:@"clock buffer: %lds", (long)v]);
 }
 - (void)apDelaySlide:(UISlider *)s {
     double v = round(s.value * 10.0) / 10.0; s.value = v;
@@ -2219,6 +2263,70 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
     return YES;
 }
 
+#pragma mark - Clock reader (auto play bot)
+
+// "5:23" / "1:02:11" / "0:09.3" / "37" -> seconds, or -1 if not a clock
+static double clockTextToSeconds(NSString *txt) {
+    if (!txt) return -1;
+    NSString *t = [txt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (t.length < 1 || t.length > 9) return -1;
+    NSRegularExpression *re = [NSRegularExpression
+        regularExpressionWithPattern:@"^(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\.\\d)?$"
+        options:0 error:nil];
+    NSTextCheckingResult *m = [re firstMatchInString:t options:0 range:NSMakeRange(0, t.length)];
+    if (m) {
+        long a = (long)[t substringWithRange:[m rangeAtIndex:1]].integerValue;
+        long b = (long)[t substringWithRange:[m rangeAtIndex:2]].integerValue;
+        long c = ([m rangeAtIndex:3].location == NSNotFound)
+            ? -1 : (long)[t substringWithRange:[m rangeAtIndex:3]].integerValue;
+        return (c >= 0) ? (a * 3600.0 + b * 60.0 + c) : (a * 60.0 + b);
+    }
+    NSRegularExpression *re2 = [NSRegularExpression
+        regularExpressionWithPattern:@"^\\d{1,2}$" options:0 error:nil];
+    if ([re2 firstMatchInString:t options:0 range:NSMakeRange(0, t.length)]) return t.doubleValue;
+    return -1;
+}
+
+// Scan the view hierarchy around the board for two clock labels.
+// Chess.com puts the player's own clock at the bottom, opponent at the top.
+static void readClocks(UIView *board, double *outMine, double *outOpp) {
+    if (outMine) *outMine = -1;
+    if (outOpp)  *outOpp  = -1;
+    if (!board || !board.window) return;
+
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:board.window];
+    double topSecs = -1, botSecs = -1;
+    double topDist = 1e9, botDist = 1e9;
+    CGFloat boardH = board.bounds.size.height;
+    if (boardH < 8) return;
+
+    int guard = 0;
+    while (stack.count && guard++ < 600) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (!v) continue;
+        for (UIView *s in v.subviews) {
+            if ([s isKindOfClass:[UILabel class]]) {
+                UILabel *l = (UILabel *)s;
+                double secs = clockTextToSeconds(l.text);
+                if (secs < 0 || secs > 7200) continue;
+                CGPoint c = [l convertPoint:CGPointMake(CGRectGetMidX(l.bounds), CGRectGetMidY(l.bounds))
+                                     toView:board];
+                if (c.y < -8) {                       // above the board
+                    double d = -c.y;
+                    if (d < topDist) { topDist = d; topSecs = secs; }
+                } else if (c.y > boardH + 8) {        // below the board
+                    double d = c.y - boardH;
+                    if (d < botDist) { botDist = d; botSecs = secs; }
+                }
+            }
+            if (s.subviews.count) [stack addObject:s];
+        }
+    }
+    if (outMine) *outMine = botSecs;  // own clock is at the bottom of the screen
+    if (outOpp)  *outOpp  = topSecs;
+}
+
 static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap, UIView *preferredBoard) {
     if (!gAutoPlay || !gEnabled) return;
     if (gPuzzleCtx) return;
@@ -2241,6 +2349,23 @@ static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap
         double jit = ((double)arc4random_uniform(2001) / 1000.0 - 1.0) * r;
         delay += jit;
     }
+
+    // clock-aware bot: read the on-screen clocks and adapt our pace so we
+    // never flag — natural delay while rich on time, instant when low.
+    if (gClockAware) {
+        double mine = -1.0;
+        readClocks(preferredBoard, &mine, NULL);
+        if (mine >= 0.0) {
+            double budget = mine - gClockBuffer;
+            double capped = (budget < 0.4) ? 0.0 : MIN(delay, budget * 0.4);
+            if (mine < 20.0) capped = MIN(capped, 1.0);   // scramble mode
+            if (capped < delay) {
+                dbg([NSString stringWithFormat:@"clock aware: %.1fs on clock -> delay %.2fs", mine, capped]);
+                delay = capped;
+            }
+        }
+    }
+
     if (delay < 0.0) delay = 0.0;
     if (delay > 6.0) delay = 6.0;
 
@@ -3827,7 +3952,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.6.1 (SF18 + Komodo)");
+    dbg(@"loaded v2.7.0 (SF18 + Komodo)");
     EngineStart();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
