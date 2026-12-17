@@ -1359,7 +1359,7 @@ static void clampGeloToActiveRange(void) {
 
 - (UIView *)statsCard {
     UIView *c = [[UIView alloc] init];
-    c.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
+    c.backgroundColor = CH_TILE;
     c.layer.cornerRadius = 14;
     UIView *content;
     if (!(gTrackQuality && gAccCount > 0)) {

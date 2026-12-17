@@ -31,6 +31,7 @@ jobs:
           [ -n "$URL" ] || URL="$(head -1 .ipa_url 2>/dev/null || true)"
           [ -n "$URL" ] || { echo "::error::no ipa_url input and no .ipa_url file"; exit 1; }
           LABEL="${{ inputs.label }}"
+          [ -n "$LABEL" ] || LABEL="$(sed -n '2p' .ipa_url 2>/dev/null | tr -d '[:space:]')"
           [ -n "$LABEL" ] || LABEL="ios17"
           echo "IPA_URL=$URL" >> "$GITHUB_ENV"
           echo "IPA_LABEL=$LABEL" >> "$GITHUB_ENV"
