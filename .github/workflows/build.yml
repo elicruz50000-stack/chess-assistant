@@ -36,22 +36,6 @@ jobs:
           ar rcs libstockfish.a $(find . -name '*.cpp.o' ! -name 'main.cpp.o')
           echo "libstockfish.a: $(du -h libstockfish.a | cut -f1)"
 
-      - name: Fetch Maia CoreML model into layout
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "layout/Library/Application Support/Chess"
-          gh release download maia-model --repo "${{ github.repository }}" --pattern "maia3_5m.mlpackage.zip" --output model.zip \
-            || gh release download maia-model --repo "itzzace/chess-assistant" --pattern "maia3_5m.mlpackage.zip" --output model.zip
-          unzip -q model.zip -d "layout/Library/Application Support/Chess"
-          chmod -R a+rX "layout/Library/Application Support/Chess"
-          find "layout/Library/Application Support/Chess" -maxdepth 2 -print
-          MP="layout/Library/Application Support/Chess/maia3_5m.mlpackage"
-          cp "$MP/Manifest.json" maia_mfst.json
-          cp "$MP/Data/com.apple.CoreML/model.mlmodel" maia_model.bin
-          cp "$MP/Data/com.apple.CoreML/weights/weight.bin" maia_wghts.bin
-          ls -la maia_mfst.json maia_model.bin maia_wghts.bin
-
       - name: Setup Theos
         uses: beerpiss/theos-action@v1
         with:
@@ -71,9 +55,9 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest "$DEB" \
             --title "Chess Assistant (rolling build)" \
-            --notes "Rolling dev build. Use the v2.6.0 release for the stable download." \
+            --notes "Rolling dev build. Use the v2.6.1 release for the stable download." \
             --prerelease
-          gh release view v2.6.0 >/dev/null 2>&1 \
-            || gh release create v2.6.0 "$DEB" --title "Chess Assistant v2.6.0" \
-                 --notes "Adds Komodo/Dragon engine with all 8 personalities and a redesigned settings panel."
-          gh release upload v2.6.0 "$DEB" --clobber || true
+          gh release view v2.6.1 >/dev/null 2>&1 \
+            || gh release create v2.6.1 "$DEB" --title "Chess Assistant v2.6.1" \
+                 --notes "Adds Komodo/Dragon engine with all 8 personalities and a redesigned settings panel. Maia removed."
+          gh release upload v2.6.1 "$DEB" --clobber || true

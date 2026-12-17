@@ -6,7 +6,6 @@
 #import <dlfcn.h>
 #import <malloc/malloc.h>
 #import "engine.h"
-#import "maia.h"
 #import "komodo.h"
 
 // palette: charcoal panel, chess.com-style green accent
@@ -71,7 +70,7 @@ static int    gQ[Q_COUNT] = {0};
 static double gQual2ndWhite = 0;
 static BOOL   gQualHave2nd = NO;
 static BOOL gShowEvalLabels = YES;
-enum { ENG_STOCKFISH = 0, ENG_MAIA = 1, ENG_KOMODO = 2 };
+enum { ENG_STOCKFISH = 0, ENG_MAIA = 1 /* retired, kept so old prefs stay valid */, ENG_KOMODO = 2 };
 static NSInteger gEngine = ENG_STOCKFISH;   // active engine
 static NSInteger gKomodoPers = 0;           // index into Komodo personality table
 static BOOL      gKomodoWarned = NO;
@@ -150,8 +149,8 @@ static void loadPrefs(void) {
         gEngine = [d integerForKey:PREF_ENGINE];
         if (gEngine < ENG_STOCKFISH || gEngine > ENG_KOMODO) gEngine = ENG_STOCKFISH;
     } else if ([d objectForKey:PREF_USEMAIA]) {
-        // pre-2.6 pref: boolean Maia toggle
-        gEngine = [d boolForKey:PREF_USEMAIA] ? ENG_MAIA : ENG_STOCKFISH;
+        // pre-2.6 pref: boolean Maia toggle — Maia is gone, start on Stockfish
+        gEngine = ENG_STOCKFISH;
     }
     if ([d objectForKey:PREF_KOMODO_PERS]) {
         gKomodoPers = [d integerForKey:PREF_KOMODO_PERS];
@@ -198,7 +197,6 @@ static NSInteger eloToDepth(NSInteger elo) {
 }
 
 static void showQualityToast(NSString *text, UIColor *color);
-static void ensureMaiaLoaded(void);
 static void styleFloatBtn(void);
 static NSString *buildPGN(void);
 static void updateEvalBar(void);
@@ -1145,13 +1143,9 @@ static NSString *eloTierName(NSInteger e) {    if (e < 600)  return @"Novice";  
     if (e < 2800) return @"IM / GM";       if (e < 3200) return @"Super-GM";
     if (e < 3500) return @"Engine";        return @"Maximum";
 }
-static const NSInteger kMaiaLevels[] = {600,700,800,900,1000,1100,1200,1300,1400,1500,1600,1700,
-                                        1800,1900,2000,2100,2200,2300,2400,2500,2600,2700,2800,2900};
-static const int kMaiaLevelCount = 24;
 
 static NSString *engineName(void) {
     switch (gEngine) {
-        case ENG_MAIA:   return @"Maia";
         case ENG_KOMODO: return @"Komodo";
         default:         return @"Stockfish";
     }
@@ -1165,7 +1159,6 @@ static NSString *komodoPersDesc(int i) {
 }
 
 static const NSInteger *activeEloLevels(int *outCount) {
-    if (gEngine == ENG_MAIA) { *outCount = kMaiaLevelCount; return kMaiaLevels; }
     *outCount = kEloCount; return kEloLevels;
 }
 static int activeEloNearestIndex(NSInteger e) {
@@ -1522,25 +1515,22 @@ static void clampGeloToActiveRange(void) {
 
         // ---- ENGINE ----
         [_stack addArrangedSubview:[self sectionLabel:@"Engine"]];
-        int eloCnt = 0; const NSInteger *eloLvls = activeEloLevels(&eloCnt);
+        int eloCnt = 0; activeEloLevels(&eloCnt);
 
-        UISegmentedControl *engSeg = [[UISegmentedControl alloc] initWithItems:@[@"SF18", @"Maia", @"Komodo"]];
-        engSeg.selectedSegmentIndex = (NSInteger)gEngine;
+        UISegmentedControl *engSeg = [[UISegmentedControl alloc] initWithItems:@[@"SF18", @"Komodo"]];
+        engSeg.selectedSegmentIndex = (gEngine == ENG_KOMODO) ? 1 : 0;
         [self styleSeg:engSeg];
         [engSeg addTarget:self action:@selector(engSeg:) forControlEvents:UIControlEventValueChanged];
 
         _eloValue = [self lbl:[NSString stringWithFormat:@"%ld", (long)gElo] size:16 weight:UIFontWeightSemibold color:CH_ACCENT];
-        NSString *tierText = (gEngine == ENG_MAIA)
-            ? [NSString stringWithFormat:@"%@ · tuned for Maia (%ld–%ld)", eloTierName(gElo), (long)eloLvls[0], (long)eloLvls[eloCnt-1]]
-            : eloTierName(gElo);
-        _eloTier  = [self lbl:tierText size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
+        _eloTier  = [self lbl:eloTierName(gElo) size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
         [_eloValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
         UISlider *elo = [[UISlider alloc] init];
         elo.minimumValue = 0; elo.maximumValue = eloCnt - 1; elo.value = activeEloNearestIndex(gElo);
         elo.minimumTrackTintColor = CH_ACCENT;
         [elo addTarget:self action:@selector(eloSlide:) forControlEvents:UIControlEventValueChanged];
         [elo addTarget:self action:@selector(eloDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-        NSString *strengthTitle = (gEngine == ENG_MAIA) ? @"Strength (Human-like)" : @"Strength (ELO)";
+        NSString *strengthTitle = @"Strength (ELO)";
         UIStackView *eloHdr = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self lbl:strengthTitle size:15 weight:UIFontWeightMedium color:UIColor.whiteColor], _eloValue]];
         eloHdr.axis = UILayoutConstraintAxisHorizontal; eloHdr.distribution = UIStackViewDistributionFill;
@@ -1693,14 +1683,14 @@ static void clampGeloToActiveRange(void) {
 - (void)eloSlide:(UISlider *)s {
     int i = (int)roundf(s.value); s.value = i;
     NSInteger e = activeEloForIndex(i);
-    _eloValue.text = [NSString stringWithFormat:@"%ld%@", (long)e, (gEngine != ENG_MAIA && e > 1500) ? @" ⚠️" : @""];
+    _eloValue.text = [NSString stringWithFormat:@"%ld%@", (long)e, e > 1500 ? @" ⚠️" : @""];
     _eloTier.text = eloTierName(e);
 }
 - (void)eloDone:(UISlider *)s {
     gElo = activeEloForIndex((int)roundf(s.value));
     savePrefs(); gLastFen = nil;
     dbg([NSString stringWithFormat:@"ELO set to %ld (%@)", (long)gElo, engineName()]);
-    if (gEngine != ENG_MAIA && gElo > 1500) {
+    if (gElo > 1500) {
         UIAlertController *w = [UIAlertController alertControllerWithTitle:@"⚠️ Ban Risk"
             message:@"Playing above ~1500 strength is much easier for Chess.com's fair-play system to detect and greatly increases your ban risk. Lower ELO is safer."
             preferredStyle:UIAlertControllerStyleAlert];
@@ -1727,14 +1717,12 @@ static void clampGeloToActiveRange(void) {
 - (void)swLabels:(UISwitch *)s { gShowEvalLabels = s.on; savePrefs(); redrawArrows(); }
 - (void)swColor:(UISwitch *)s { gArrowEvalColor = s.on; savePrefs(); redrawArrows(); }
 - (void)engSeg:(UISegmentedControl *)s {
-    gEngine = s.selectedSegmentIndex;
+    gEngine = (s.selectedSegmentIndex == 1) ? ENG_KOMODO : ENG_STOCKFISH;
     clampGeloToActiveRange();
     savePrefs(); gLastFen = nil;
-    if (gEngine == ENG_MAIA) ensureMaiaLoaded();
     if (gEngine == ENG_KOMODO) KomodoStart();
     dbg([NSString stringWithFormat:@"engine: %@ — strength range %@",
          engineName(),
-         gEngine == ENG_MAIA ? @"900–2000 (human-like)" :
          gEngine == ENG_KOMODO ? @"400–3500 (personalities)" : @"400–3500"]);
     [self populate];
 }
@@ -1841,7 +1829,8 @@ static void clampGeloToActiveRange(void) {
     gArrowAlpha   = 0.3;
     gShowWinPct   = YES;
     gArrowThick   = 0.7;
-    gEngine       = ENG_MAIA;
+    gEngine       = ENG_KOMODO;
+    gKomodoPers   = KomodoPersonalityCount() - 1; // Human
     gAutoPlay     = NO;
     gAutoPlayJitterEnabled = NO;
     gAutoPlayJitterRange = 1.0;
@@ -2350,55 +2339,9 @@ static BOOL fenHasBothKings(NSString *fen) {
     return K == 1 && k == 1;
 }
 
-static NSArray<NSString *> *maiaCandidatePaths(void) {
-    NSMutableArray *c = [@[
-        @"/var/jb/Library/Application Support/Chess/maia3_5m.mlpackage",
-        @"/Library/Application Support/Chess/maia3_5m.mlpackage",
-    ] mutableCopy];
-    NSString *res = [[NSBundle mainBundle] resourcePath];
-    if (res) {
-        [c addObject:[res stringByAppendingPathComponent:@"maia3_5m.mlpackage"]];
-        [c addObject:[res stringByAppendingPathComponent:@"Chess/maia3_5m.mlpackage"]];
-    }
-    // resolve the real jailbreak root via /private/preboot if /var/jb is unreadable from the app sandbox
-    @try {
-        NSArray *uuids = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/private/preboot" error:nil];
-        for (NSString *uuid in uuids) {
-            NSString *base = [@"/private/preboot/" stringByAppendingString:uuid];
-            NSArray *subs = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:base error:nil];
-            for (NSString *s in subs) {
-                if (![s hasPrefix:@"jb-"]) continue;
-                [c addObject:[[base stringByAppendingPathComponent:s]
-                    stringByAppendingPathComponent:@"Library/Application Support/Chess/maia3_5m.mlpackage"]];
-            }
-        }
-    } @catch (NSException *e) {}
-    return c;
-}
-
-static BOOL sMaiaRetryDone = NO;
-
 static BOOL isInitialStartFEN(NSString *fen) {
     if (!fen.length) return NO;
     return [fen hasPrefix:@"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w "];
-}
-
-static void ensureMaiaLoaded(void) {
-    if (MaiaAvailable()) return;
-    if (sMaiaRetryDone) return;
-    sMaiaRetryDone = YES;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        for (NSString *c in maiaCandidatePaths()) {
-            if ([[NSFileManager defaultManager] fileExistsAtPath:c]) {
-                BOOL ok = MaiaLoad([c UTF8String]);
-                dbg([NSString stringWithFormat:@"maia retry load %@: %@", ok ? @"OK" : @"FAIL", c]);
-                if (ok) return;
-            }
-        }
-        // filesystem lookup failed (sandboxed app can't see /var/jb) — use the model embedded in our dylib
-        BOOL ok = MaiaLoadEmbedded();
-        dbg([NSString stringWithFormat:@"maia embedded load: %@", ok ? @"OK" : @"FAIL"]);
-    });
 }
 
 // SAN for one UCI move in the given position: board state gives piece/capture,
@@ -2614,61 +2557,6 @@ static void fetchMove(NSString *fen) {
     __block UIView *drawBoard = gDrawBoard ?: gBoardView;
 
     BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
-
-    if (gEngine == ENG_MAIA) ensureMaiaLoaded();
-    if (gEngine == ENG_MAIA && MaiaAvailable()) {
-        dbg([NSString stringWithFormat:@"maia elo%ld: %@", (long)gElo,
-             [fen substringToIndex:MIN(fen.length, 45)]]);
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            MaiaGo([fen UTF8String], (int)gElo, (int)gElo, ^(MaiaResult r) {
-                NSString *bm = r.ok ? [NSString stringWithUTF8String:r.move] : nil;
-                double rawWhite = r.whiteEval;
-                NSMutableArray *extras = [NSMutableArray array];
-                for (int i = 1; i < r.count && i < gArrowCount; i++) {
-                    [extras addObject:@{@"move": [NSString stringWithUTF8String:r.moves[i]],
-                                        @"label": [NSString stringWithFormat:@"%.0f%%", r.policy[i] * 100.0]}];
-                }
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    gFetching = NO;
-                    if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
-                        NSString *next = [gPendingFen copy];
-                        gPendingFen = nil;
-                        dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(next); });
-                    } else {
-                        gPendingFen = nil;
-                    }
-                    if (![snap isEqualToString:gLastFen]) { dbg(@"stale resp"); return; }
-                    if (!bm.length) { dbg(@"maia no move"); return; }
-                    applyEngineResult(bm, extras, NO, 0, rawWhite, drawBoard);
-                });
-            });
-        });
-
-        if (gTrackQuality) {
-            NSInteger gdepth = MAX(14, eloToDepth(gElo));
-            EngineGo([fen UTF8String], (int)gdepth, (int)gElo, 2,
-                     ^(const EngineLine *lines, int count) {
-                BOOL hasScore = (count > 0) ? lines[0].hasScore : NO;
-                BOOL lmate = (count > 0) ? lines[0].isMate : NO;
-                int  lscore = (count > 0) ? lines[0].score : 0;
-                double secondWhite = 0; BOOL have2nd = NO;
-                if (count >= 2 && lines[1].hasScore && !lines[1].isMate) {
-                    double cp = lines[1].score / 100.0;
-                    secondWhite = stmWhite ? cp : -cp;
-                    have2nd = YES;
-                }
-                double rawWhite = 0; BOOL mate = NO;
-                if (hasScore) {
-                    if (lmate) mate = YES;
-                    else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
-                }
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
-                });
-            });
-        }
-        return;
-    }
 
     NSInteger depth = eloToDepth(gElo);
     dbg([NSString stringWithFormat:@"fetch d%ld: %@", (long)depth,
@@ -3939,26 +3827,8 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.6.0 (SF18 + Maia3 + Komodo)");
+    dbg(@"loaded v2.6.1 (SF18 + Komodo)");
     EngineStart();
-
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray *candidates = maiaCandidatePaths();
-        __block BOOL found = NO;
-        for (NSString *c in candidates) {
-            if ([[NSFileManager defaultManager] fileExistsAtPath:c]) {
-                found = YES;
-                BOOL ok = MaiaLoad([c UTF8String]);
-                dbg([NSString stringWithFormat:@"maia load %@: %@", ok ? @"OK" : @"FAIL", c]);
-                break;
-            }
-        }
-        if (!found) {
-            dbg(@"maia: model not on disk — using embedded copy");
-            BOOL ok = MaiaLoadEmbedded();
-            dbg([NSString stringWithFormat:@"maia embedded load: %@", ok ? @"OK" : @"FAIL"]);
-        }
-    });
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{

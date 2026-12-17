@@ -1,12 +1,12 @@
 # Chess Assistant
 
-On-device chess move assistant for the Chess.com iOS app. It draws suggestions as arrows on the board, either the strongest move from a bundled Stockfish 18 or a human-like move from the Maia 3 neural network.
+On-device chess move assistant for the Chess.com iOS app. It draws suggestions as arrows on the board: the strongest move from a bundled Stockfish 18, or styled play from Komodo with all eight official personalities.
 
 Everything runs locally on the device. No network requests, and no move data leaves your phone.
 
 ## Features
 
-Two engines are bundled. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Maia 3 runs as a CoreML model and instead plays what a human around 1300 to 1900 ELO would play. A third option, Komodo / Dragon, talks UCI to a Dragon (or Komodo 13.2+) binary you place on the device, with all eight official personalities: Default, Aggressive, Defensive, Active, Positional, Endgame, Beginner and Human.
+Two engines to pick from. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Komodo / Dragon talks UCI to a Dragon (or Komodo 13.2+) binary you place on the device, with all eight official personalities: Default, Aggressive, Defensive, Active, Positional, Endgame, Beginner and Human.
 
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
@@ -18,7 +18,7 @@ Two engines are bundled. Stockfish 18 is statically linked with its NNUE nets em
 - One tap copies the current FEN to your clipboard
 - Accuracy stats, move grades and opening tracking reset when a game ends, detected on-device from checkmate or stalemate
 - Arrow styling: color by eval or solid green, thin to thick shafts, adjustable opacity
-- A ⚡ button that applies safer settings in one tap (ELO 1000, Maia on, Auto Play off)
+- A ⚡ button that applies safer settings in one tap (ELO 1000, Komodo Human personality, Auto Play off)
 
 Works in online games, bot games and puzzles.
 
@@ -42,7 +42,7 @@ Download the iOS 16 or 17 IPA from the [releases page](https://github.com/itzzac
 
 1. Open Chess.com and start any game.
 2. Tap the floating ♟ button to open the settings panel. Long-press it to pause or resume instantly.
-3. Set your ELO and turn on Maia, Auto Play or Move Analysis as you like. The ⚡ button applies safer settings for you.
+3. Set your ELO and pick an engine — Stockfish for strongest play, Komodo for personality-styled play. Turn on Auto Play or Move Analysis as you like.
 4. Arrows appear on the board when it's your turn. With Auto Play on, the move gets played for you.
 
 Debug Log in the panel shows recent events such as FEN detection, engine responses and which hooks installed. FEN copies the current position.
@@ -71,11 +71,11 @@ done
 ar rcs libstockfish.a $(find . -name '*.cpp.o' ! -name 'main.cpp.o')
 cd ../..
 
-# build the deb (Maia model is fetched separately)
+# build the deb
 make package FINALPACKAGE=1
 ```
 
-CI does all of this automatically. See [.github/workflows/build.yml](.github/workflows/build.yml). The Maia 3 CoreML model (`maia3_5m.mlpackage`) is downloaded from the repo's `maia-model` release during packaging and installed to `/var/jb/Library/Application Support/Chess/`.
+CI does all of this automatically. See [.github/workflows/build.yml](.github/workflows/build.yml).
 
 ## Project layout
 
@@ -83,7 +83,6 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 |------|---------|
 | `Tweak.xm` | Main tweak: board/FEN detection, arrow rendering, settings UI, auto play |
 | `engine.mm` | Stockfish embedded via UCI stream redirection (`EngineGo`, FEN legality, legal-move enumeration) |
-| `maia.mm` | Maia 3 CoreML inference wrapper |
 | `komodo.mm` | Komodo / Dragon UCI subprocess bridge — personalities, skill levels |
 | `web/` | Landing page / repo site |
 | `Makefile` | Theos tweak build (`com.chess.assistant`, rootless) |
@@ -94,6 +93,5 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 - Made by @epicccccc ([YouTube](https://youtube.com/@epicccccc), Discord: `itzzace.`)
 - Yousseif ([usif-x](https://github.com/usif-x)) upgraded the engine to Stockfish 18 and added Auto Play with human-like timing and puzzle solving, quick pause, opening detection, Copy FEN, auto stats reset and other tweak updates
 - [Stockfish](https://stockfishchess.org), the GPL v3 chess engine
-- [Maia 3](https://github.com/CSSLab/maia3), human-like chess AI
 
 Licensed under GPL v3 where applicable, because of the Stockfish linkage.
