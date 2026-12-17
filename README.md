@@ -6,7 +6,7 @@ Everything runs locally on the device. No network requests, and no move data lea
 
 ## Features
 
-Two engines to pick from. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Maia 3 runs as a CoreML model and instead plays what a human around 1300 to 1900 ELO would play.
+Two engines are bundled. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Maia 3 runs as a CoreML model and instead plays what a human around 1300 to 1900 ELO would play. A third option, Komodo / Dragon, talks UCI to a Dragon (or Komodo 13.2+) binary you place on the device, with all eight official personalities: Default, Aggressive, Defensive, Active, Positional, Endgame, Beginner and Human.
 
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
@@ -84,6 +84,7 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 | `Tweak.xm` | Main tweak: board/FEN detection, arrow rendering, settings UI, auto play |
 | `engine.mm` | Stockfish embedded via UCI stream redirection (`EngineGo`, FEN legality, legal-move enumeration) |
 | `maia.mm` | Maia 3 CoreML inference wrapper |
+| `komodo.mm` | Komodo / Dragon UCI subprocess bridge — personalities, skill levels |
 | `web/` | Landing page / repo site |
 | `Makefile` | Theos tweak build (`com.chess.assistant`, rootless) |
 | `.github/workflows/` | CI: builds libstockfish.a + .deb, publishes releases & apt repo |

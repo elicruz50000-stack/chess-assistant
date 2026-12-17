@@ -7,8 +7,14 @@
 #import <malloc/malloc.h>
 #import "engine.h"
 #import "maia.h"
+#import "komodo.h"
 
-#define CH_ACCENT [UIColor colorWithRed:0.49 green:0.66 blue:0.32 alpha:1.0]
+// palette: charcoal panel, chess.com-style green accent
+#define CH_ACCENT      [UIColor colorWithRed:0.51 green:0.71 blue:0.30 alpha:1.0]
+#define CH_BG          [UIColor colorWithRed:0.075 green:0.075 blue:0.09 alpha:0.985]
+#define CH_TILE        [UIColor colorWithWhite:1 alpha:0.07]
+#define CH_TILE_BORDER [UIColor colorWithWhite:1 alpha:0.09]
+#define CH_TEXT_DIM    [UIColor colorWithWhite:1 alpha:0.55]
 
 #define PREF_ELO     @"ChessAssist_ELO"
 #define PREF_ENABLED @"ChessAssist_Enabled"
@@ -23,6 +29,8 @@
 #define PREF_EVALLBL @"ChessAssist_EvalLabels"
 #define PREF_EVALBAR @"ChessAssist_EvalBar"
 #define PREF_USEMAIA @"ChessAssist_UseMaia"
+#define PREF_ENGINE  @"ChessAssist_Engine"
+#define PREF_KOMODO_PERS @"ChessAssist_KomodoPersonality"
 #define PREF_AUTOPLAY @"ChessAssist_AutoPlay"
 #define PREF_APDELAY  @"ChessAssist_AutoPlayDelay"
 #define PREF_APJITEN  @"ChessAssist_AutoPlayJitterEnabled"
@@ -63,7 +71,10 @@ static int    gQ[Q_COUNT] = {0};
 static double gQual2ndWhite = 0;
 static BOOL   gQualHave2nd = NO;
 static BOOL gShowEvalLabels = YES;
-static BOOL gUseMaia = NO;
+enum { ENG_STOCKFISH = 0, ENG_MAIA = 1, ENG_KOMODO = 2 };
+static NSInteger gEngine = ENG_STOCKFISH;   // active engine
+static NSInteger gKomodoPers = 0;           // index into Komodo personality table
+static BOOL      gKomodoWarned = NO;
 static BOOL gAutoPlay = NO;
 static double gAutoPlayDelay = 0.15;
 static BOOL gAutoPlayJitterEnabled = NO;
@@ -113,7 +124,8 @@ static void savePrefs(void) {
     [d setBool:gArrowEvalColor forKey:PREF_EVALCLR];
     [d setBool:gTrackQuality forKey:PREF_QUALITY];
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
-    [d setBool:gUseMaia forKey:PREF_USEMAIA];
+    [d setInteger:gEngine forKey:PREF_ENGINE];
+    [d setInteger:gKomodoPers forKey:PREF_KOMODO_PERS];
     [d setBool:gAutoPlay forKey:PREF_AUTOPLAY];
     [d setDouble:gAutoPlayDelay forKey:PREF_APDELAY];
     [d setBool:gShowEvalBar forKey:PREF_EVALBAR];
@@ -134,7 +146,17 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
     if ([d objectForKey:PREF_QUALITY]) gTrackQuality = [d boolForKey:PREF_QUALITY];
     if ([d objectForKey:PREF_EVALLBL]) gShowEvalLabels = [d boolForKey:PREF_EVALLBL];
-    if ([d objectForKey:PREF_USEMAIA]) gUseMaia = [d boolForKey:PREF_USEMAIA];
+    if ([d objectForKey:PREF_ENGINE]) {
+        gEngine = [d integerForKey:PREF_ENGINE];
+        if (gEngine < ENG_STOCKFISH || gEngine > ENG_KOMODO) gEngine = ENG_STOCKFISH;
+    } else if ([d objectForKey:PREF_USEMAIA]) {
+        // pre-2.6 pref: boolean Maia toggle
+        gEngine = [d boolForKey:PREF_USEMAIA] ? ENG_MAIA : ENG_STOCKFISH;
+    }
+    if ([d objectForKey:PREF_KOMODO_PERS]) {
+        gKomodoPers = [d integerForKey:PREF_KOMODO_PERS];
+        if (gKomodoPers < 0 || gKomodoPers >= KomodoPersonalityCount()) gKomodoPers = 0;
+    }
     if ([d objectForKey:PREF_AUTOPLAY]) gAutoPlay = [d boolForKey:PREF_AUTOPLAY];
     if ([d objectForKey:PREF_APDELAY]) {
         gAutoPlayDelay = [d doubleForKey:PREF_APDELAY];
@@ -177,6 +199,7 @@ static NSInteger eloToDepth(NSInteger elo) {
 
 static void showQualityToast(NSString *text, UIColor *color);
 static void ensureMaiaLoaded(void);
+static void styleFloatBtn(void);
 static NSString *buildPGN(void);
 static void updateEvalBar(void);
 static void removeEvalBar(void);
@@ -663,14 +686,25 @@ static void showSettingsMenu(void);
     gEnabled = !gEnabled;
     savePrefs();
     if (!gEnabled) clearArrow();
+    styleFloatBtn();
     dbg([NSString stringWithFormat:@"quick toggle: %@", gEnabled ? @"ON" : @"OFF"]);
-    showQualityToast(gEnabled ? @"▶ Assistant On" : @"⏸ Assistant Paused",
-                     gEnabled ? CH_ACCENT : [UIColor systemRedColor]);
+    showQualityToast(gEnabled ? @"Assistant On" : @"Assistant Paused",
+                     gEnabled ? CH_ACCENT : [UIColor colorWithRed:0.80 green:0.26 blue:0.26 alpha:1.0]);
 }
 @end
 
 static UIWindow *gBtnWin = nil;
 static UIButton *gFloatBtn = nil;
+
+static void styleFloatBtn(void) {
+    if (!gFloatBtn) return;
+    gFloatBtn.layer.borderColor = gEnabled
+        ? [CH_ACCENT colorWithAlphaComponent:0.55].CGColor
+        : [UIColor colorWithRed:0.80 green:0.26 blue:0.26 alpha:0.8].CGColor;
+    gFloatBtn.backgroundColor = gEnabled
+        ? [UIColor colorWithRed:0.10 green:0.10 blue:0.11 alpha:0.94]
+        : [UIColor colorWithRed:0.13 green:0.09 blue:0.09 alpha:0.94];
+}
 
 static void setupFloatingButton(void) {
     if (gBtnWin) return;
@@ -699,20 +733,23 @@ static void setupFloatingButton(void) {
 
     gBtnWin.rootViewController.view.userInteractionEnabled = YES;
 
-    CGFloat btnSize = 40;
+    CGFloat btnSize = 44;
     CGFloat screenW = [UIScreen mainScreen].bounds.size.width;
     CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
-    CGFloat x = screenW - btnSize - 8;
+    CGFloat x = screenW - btnSize - 10;
     CGFloat y = screenH * 0.45;
 
     gFloatBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     gFloatBtn.frame = CGRectMake(x, y, btnSize, btnSize);
-    gFloatBtn.backgroundColor = [UIColor colorWithRed:0.15 green:0.15 blue:0.15 alpha:0.85];
-    gFloatBtn.layer.cornerRadius = 8;
-    gFloatBtn.layer.borderColor = [UIColor colorWithWhite:0.4 alpha:1].CGColor;
-    gFloatBtn.layer.borderWidth = 1;
+    gFloatBtn.layer.cornerRadius = 13;
+    gFloatBtn.layer.borderWidth = 1.2;
+    gFloatBtn.layer.shadowColor = UIColor.blackColor.CGColor;
+    gFloatBtn.layer.shadowOpacity = 0.35;
+    gFloatBtn.layer.shadowRadius = 5;
+    gFloatBtn.layer.shadowOffset = CGSizeMake(0, 2);
+    styleFloatBtn();
     [gFloatBtn setTitle:@"♟" forState:UIControlStateNormal];
-    gFloatBtn.titleLabel.font = [UIFont systemFontOfSize:20];
+    gFloatBtn.titleLabel.font = [UIFont systemFontOfSize:21];
     [gFloatBtn addTarget:[CHAssistBtnHandler class] action:@selector(floatBtnTapped) forControlEvents:UIControlEventTouchUpInside];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[CHAssistBtnHandler class] action:@selector(handlePan:)];
@@ -1112,8 +1149,23 @@ static const NSInteger kMaiaLevels[] = {600,700,800,900,1000,1100,1200,1300,1400
                                         1800,1900,2000,2100,2200,2300,2400,2500,2600,2700,2800,2900};
 static const int kMaiaLevelCount = 24;
 
+static NSString *engineName(void) {
+    switch (gEngine) {
+        case ENG_MAIA:   return @"Maia";
+        case ENG_KOMODO: return @"Komodo";
+        default:         return @"Stockfish";
+    }
+}
+
+static NSString *komodoPersName(int i) {
+    return [NSString stringWithUTF8String:KomodoPersonalityName(i)];
+}
+static NSString *komodoPersDesc(int i) {
+    return [NSString stringWithUTF8String:KomodoPersonalityDesc(i)];
+}
+
 static const NSInteger *activeEloLevels(int *outCount) {
-    if (gUseMaia) { *outCount = kMaiaLevelCount; return kMaiaLevels; }
+    if (gEngine == ENG_MAIA) { *outCount = kMaiaLevelCount; return kMaiaLevels; }
     *outCount = kEloCount; return kEloLevels;
 }
 static int activeEloNearestIndex(NSInteger e) {
@@ -1225,8 +1277,10 @@ static void clampGeloToActiveRange(void) {
 
 - (UIView *)group:(UIView *)inner {
     UIView *box = [[UIView alloc] init];
-    box.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
-    box.layer.cornerRadius = 14;
+    box.backgroundColor = CH_TILE;
+    box.layer.cornerRadius = 16;
+    box.layer.borderWidth = 1;
+    box.layer.borderColor = CH_TILE_BORDER.CGColor;
     inner.translatesAutoresizingMaskIntoConstraints = NO;
     [box addSubview:inner];
     [NSLayoutConstraint activateConstraints:@[
@@ -1290,8 +1344,8 @@ static void clampGeloToActiveRange(void) {
     [b setTitle:t forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    b.backgroundColor = col; b.layer.cornerRadius = 12;
-    [b.heightAnchor constraintEqualToConstant:48].active = YES;
+    b.backgroundColor = col; b.layer.cornerRadius = 14;
+    [b.heightAnchor constraintEqualToConstant:50].active = YES;
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -1301,7 +1355,10 @@ static void clampGeloToActiveRange(void) {
     [b setTitle:t forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1]; b.layer.cornerRadius = 12;
+    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    b.backgroundColor = CH_TILE; b.layer.cornerRadius = 13;
+    b.layer.borderWidth = 1; b.layer.borderColor = CH_TILE_BORDER.CGColor;
     [b.heightAnchor constraintEqualToConstant:44].active = YES;
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     return b;
@@ -1366,13 +1423,14 @@ static void clampGeloToActiveRange(void) {
     UIVisualEffectView *card = [[UIVisualEffectView alloc] initWithEffect:blur];
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.layer.cornerRadius = 24; card.layer.masksToBounds = YES;
+    card.contentView.backgroundColor = CH_BG;
     if (@available(iOS 11, *)) card.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     [self addSubview:card];
     _card = card;
 
     UIView *grab = [[UIView alloc] init];
     grab.translatesAutoresizingMaskIntoConstraints = NO;
-    grab.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+    grab.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
     grab.layer.cornerRadius = 2.5;
     [card.contentView addSubview:grab];
 
@@ -1434,22 +1492,29 @@ static void clampGeloToActiveRange(void) {
         hdr.axis = UILayoutConstraintAxisHorizontal; hdr.alignment = UIStackViewAlignmentCenter;
         [_stack addArrangedSubview:hdr];
 
-        NSString *sub = [NSString stringWithFormat:@"%@ · Depth %ld · %@ · Playing %@",
-            gEnabled ? @"Active" : @"Paused",
-            (long)eloToDepth(gElo),
-            gUseMaia ? @"Maia" : @"Stockfish",
-            gMyColor == 0 ? @"White" : (gMyColor == 1 ? @"Black" : @"—")];
-        UILabel *subLbl = [self lbl:sub size:13 weight:UIFontWeightSemibold color:[UIColor colorWithWhite:0.75 alpha:1]];
-        [_stack addArrangedSubview:subLbl];
+        UIView *dot = [[UIView alloc] init];
+        dot.translatesAutoresizingMaskIntoConstraints = NO;
+        dot.backgroundColor = gEnabled ? CH_ACCENT : [UIColor systemRedColor];
+        dot.layer.cornerRadius = 4;
+        [dot.widthAnchor constraintEqualToConstant:8].active = YES;
+        [dot.heightAnchor constraintEqualToConstant:8].active = YES;
+        UILabel *status = [self lbl:(gEnabled ? @"Active" : @"Paused") size:13 weight:UIFontWeightSemibold
+                                color:(gEnabled ? CH_ACCENT : [UIColor systemRedColor])];
+        UILabel *meta = [self lbl:[NSString stringWithFormat:@"Depth %ld · %@ · Playing %@",
+            (long)eloToDepth(gElo), engineName(),
+            gMyColor == 0 ? @"White" : (gMyColor == 1 ? @"Black" : @"—")] size:13
+            weight:UIFontWeightSemibold color:[UIColor colorWithWhite:0.75 alpha:1]];
+        UIStackView *sub = [[UIStackView alloc] initWithArrangedSubviews:@[dot, status, meta]];
+        sub.axis = UILayoutConstraintAxisHorizontal; sub.spacing = 8; sub.alignment = UIStackViewAlignmentCenter;
+        [_stack addArrangedSubview:sub];
         [_stack setCustomSpacing:12 afterView:hdr];
 
         NSString *eco = ecoName();
         if (eco.length) {
-            UILabel *ecoLbl = [self lbl:[NSString stringWithFormat:@"📖 %@", eco]
-                                   size:12 weight:UIFontWeightSemibold
+            UILabel *ecoLbl = [self lbl:eco size:12 weight:UIFontWeightSemibold
                                   color:[UIColor colorWithRed:0.55 green:0.75 blue:0.95 alpha:1]];
             [_stack addArrangedSubview:ecoLbl];
-            [_stack setCustomSpacing:10 afterView:subLbl];
+            [_stack setCustomSpacing:10 afterView:sub];
         }
 
         UIView *stats = [self statsCard];
@@ -1459,13 +1524,13 @@ static void clampGeloToActiveRange(void) {
         [_stack addArrangedSubview:[self sectionLabel:@"Engine"]];
         int eloCnt = 0; const NSInteger *eloLvls = activeEloLevels(&eloCnt);
 
-        UISegmentedControl *engSeg = [[UISegmentedControl alloc] initWithItems:@[@"SF18", @"MAIA"]];
-        engSeg.selectedSegmentIndex = gUseMaia ? 1 : 0;
+        UISegmentedControl *engSeg = [[UISegmentedControl alloc] initWithItems:@[@"SF18", @"Maia", @"Komodo"]];
+        engSeg.selectedSegmentIndex = (NSInteger)gEngine;
         [self styleSeg:engSeg];
         [engSeg addTarget:self action:@selector(engSeg:) forControlEvents:UIControlEventValueChanged];
 
         _eloValue = [self lbl:[NSString stringWithFormat:@"%ld", (long)gElo] size:16 weight:UIFontWeightSemibold color:CH_ACCENT];
-        NSString *tierText = gUseMaia
+        NSString *tierText = (gEngine == ENG_MAIA)
             ? [NSString stringWithFormat:@"%@ · tuned for Maia (%ld–%ld)", eloTierName(gElo), (long)eloLvls[0], (long)eloLvls[eloCnt-1]]
             : eloTierName(gElo);
         _eloTier  = [self lbl:tierText size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
@@ -1475,13 +1540,28 @@ static void clampGeloToActiveRange(void) {
         elo.minimumTrackTintColor = CH_ACCENT;
         [elo addTarget:self action:@selector(eloSlide:) forControlEvents:UIControlEventValueChanged];
         [elo addTarget:self action:@selector(eloDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-        NSString *strengthTitle = gUseMaia ? @"Strength (Human-like)" : @"Strength (ELO)";
+        NSString *strengthTitle = (gEngine == ENG_MAIA) ? @"Strength (Human-like)" : @"Strength (ELO)";
         UIStackView *eloHdr = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self lbl:strengthTitle size:15 weight:UIFontWeightMedium color:UIColor.whiteColor], _eloValue]];
         eloHdr.axis = UILayoutConstraintAxisHorizontal; eloHdr.distribution = UIStackViewDistributionFill;
-        UIStackView *eloCol = [[UIStackView alloc] initWithArrangedSubviews:@[
+
+        NSMutableArray *eloRows = [NSMutableArray arrayWithArray:@[
             [self rowTitle:@"Engine" control:engSeg], [self sep],
             eloHdr, [self sliderRow:elo], _eloTier]];
+        if (gEngine == ENG_KOMODO) {
+            [eloRows addObject:[self sep]];
+            UIButton *persBtn = [self smallBtn:
+                [NSString stringWithFormat:@"Personality · %@", komodoPersName((int)gKomodoPers)]
+                sel:@selector(persTap)];
+            [eloRows addObject:persBtn];
+            if (!KomodoAvailable()) {
+                UILabel *miss = [self lbl:@"Komodo binary not found — put a Dragon/Komodo binary at /var/jb/Library/Application Support/Chess/komodo (or in this app's Documents folder)."
+                                     size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]];
+                miss.numberOfLines = 0;
+                [eloRows addObject:miss];
+            }
+        }
+        UIStackView *eloCol = [[UIStackView alloc] initWithArrangedSubviews:eloRows];
         eloCol.axis = UILayoutConstraintAxisVertical; eloCol.spacing = 8;
         [_stack addArrangedSubview:[self group:eloCol]];
 
@@ -1579,14 +1659,16 @@ static void clampGeloToActiveRange(void) {
         [_stack addArrangedSubview:[self sectionLabel:@"Controls"]];
 
         [_stack addArrangedSubview:[self bigBtn:(gEnabled ? @"Pause Assistant" : @"Enable Assistant")
-                                          color:(gEnabled ? [UIColor systemRedColor] : CH_ACCENT)
+                                          color:(gEnabled ? [UIColor colorWithRed:0.80 green:0.26 blue:0.26 alpha:1.0] : CH_ACCENT)
                                             sel:@selector(enableTap)]];
-        UIButton *prefBtn = [self smallBtn:@"⚡ Preferred Settings (Ban-Safe)" sel:@selector(preferredTap)];
-        prefBtn.backgroundColor = [CH_ACCENT colorWithAlphaComponent:0.25];
+        UIButton *prefBtn = [self smallBtn:@"Ban-Safe Preset" sel:@selector(preferredTap)];
+        prefBtn.backgroundColor = [CH_ACCENT colorWithAlphaComponent:0.16];
+        [prefBtn setTitleColor:CH_ACCENT forState:UIControlStateNormal];
+        prefBtn.layer.borderColor = [CH_ACCENT colorWithAlphaComponent:0.45].CGColor;
         [_stack addArrangedSubview:prefBtn];
         UIStackView *copyRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self smallBtn:@"📋 Copy FEN" sel:@selector(copyFenTap)],
-            [self smallBtn:@"📜 Copy PGN" sel:@selector(pgnTap)]]];
+            [self smallBtn:@"Copy FEN" sel:@selector(copyFenTap)],
+            [self smallBtn:@"Copy PGN" sel:@selector(pgnTap)]]];
         copyRow.axis = UILayoutConstraintAxisHorizontal; copyRow.distribution = UIStackViewDistributionFillEqually; copyRow.spacing = 10;
         [_stack addArrangedSubview:copyRow];
         UIStackView *foot = [[UIStackView alloc] initWithArrangedSubviews:@[
@@ -1611,14 +1693,14 @@ static void clampGeloToActiveRange(void) {
 - (void)eloSlide:(UISlider *)s {
     int i = (int)roundf(s.value); s.value = i;
     NSInteger e = activeEloForIndex(i);
-    _eloValue.text = [NSString stringWithFormat:@"%ld%@", (long)e, (!gUseMaia && e > 1500) ? @" ⚠️" : @""];
+    _eloValue.text = [NSString stringWithFormat:@"%ld%@", (long)e, (gEngine != ENG_MAIA && e > 1500) ? @" ⚠️" : @""];
     _eloTier.text = eloTierName(e);
 }
 - (void)eloDone:(UISlider *)s {
     gElo = activeEloForIndex((int)roundf(s.value));
     savePrefs(); gLastFen = nil;
-    dbg([NSString stringWithFormat:@"ELO set to %ld (%@)", (long)gElo, gUseMaia ? @"maia" : @"stockfish"]);
-    if (!gUseMaia && gElo > 1500) {
+    dbg([NSString stringWithFormat:@"ELO set to %ld (%@)", (long)gElo, engineName()]);
+    if (gEngine != ENG_MAIA && gElo > 1500) {
         UIAlertController *w = [UIAlertController alertControllerWithTitle:@"⚠️ Ban Risk"
             message:@"Playing above ~1500 strength is much easier for Chess.com's fair-play system to detect and greatly increases your ban risk. Lower ELO is safer."
             preferredStyle:UIAlertControllerStyleAlert];
@@ -1645,13 +1727,49 @@ static void clampGeloToActiveRange(void) {
 - (void)swLabels:(UISwitch *)s { gShowEvalLabels = s.on; savePrefs(); redrawArrows(); }
 - (void)swColor:(UISwitch *)s { gArrowEvalColor = s.on; savePrefs(); redrawArrows(); }
 - (void)engSeg:(UISegmentedControl *)s {
-    gUseMaia = (s.selectedSegmentIndex == 1);
+    gEngine = s.selectedSegmentIndex;
     clampGeloToActiveRange();
     savePrefs(); gLastFen = nil;
-    if (gUseMaia) ensureMaiaLoaded();
-    dbg([NSString stringWithFormat:@"engine: %@ — strength range %@", gUseMaia ? @"MAIA" : @"SF18",
-         gUseMaia ? @"900–2000 (human-like)" : @"400–3500"]);
+    if (gEngine == ENG_MAIA) ensureMaiaLoaded();
+    if (gEngine == ENG_KOMODO) KomodoStart();
+    dbg([NSString stringWithFormat:@"engine: %@ — strength range %@",
+         engineName(),
+         gEngine == ENG_MAIA ? @"900–2000 (human-like)" :
+         gEngine == ENG_KOMODO ? @"400–3500 (personalities)" : @"400–3500"]);
     [self populate];
+}
+
+- (void)persTap {
+    UIAlertController *ac = [UIAlertController
+        alertControllerWithTitle:@"Komodo Personality"
+        message:@"Personalities reshape how Komodo plays, in the style of each name."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    int n = KomodoPersonalityCount();
+    for (int i = 0; i < n; i++) {
+        NSInteger idx = i;
+        NSString *title = [NSString stringWithFormat:@"%@%@ — %@",
+                           komodoPersName(i),
+                           (NSInteger)i == gKomodoPers ? @"  ✓" : @"",
+                           komodoPersDesc(i)];
+        [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *_) {
+                gKomodoPers = idx;
+                savePrefs();
+                gLastFen = nil;
+                dbg([NSString stringWithFormat:@"komodo personality: %@", komodoPersName((int)gKomodoPers)]);
+                [self populate];
+            }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *_) { hideMenu(); }]];
+    UIPopoverPresentationController *pop = ac.popoverPresentationController;
+    if (pop) {
+        UIView *v = menuWin().rootViewController.view;
+        pop.sourceView = v;
+        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
+        pop.permittedArrowDirections = 0;
+    }
+    showAC(ac);
 }
 - (void)swAutoPlay:(UISwitch *)s {
     gAutoPlay = s.on; savePrefs();
@@ -1706,7 +1824,7 @@ static void clampGeloToActiveRange(void) {
         return;
     }
     [UIPasteboard generalPasteboard].string = pgn;
-    showQualityToast(@"📜 PGN copied", CH_ACCENT);
+    showQualityToast(@"PGN copied", CH_ACCENT);
 }
 - (void)copyFenTap {
     NSString *fen = gLastFen;
@@ -1723,7 +1841,7 @@ static void clampGeloToActiveRange(void) {
     gArrowAlpha   = 0.3;
     gShowWinPct   = YES;
     gArrowThick   = 0.7;
-    gUseMaia      = YES;
+    gEngine       = ENG_MAIA;
     gAutoPlay     = NO;
     gAutoPlayJitterEnabled = NO;
     gAutoPlayJitterRange = 1.0;
@@ -1735,10 +1853,14 @@ static void clampGeloToActiveRange(void) {
     savePrefs();
     resetAccuracy();
     dbg(@"preset: preferred (ban-safe) applied");
-    showQualityToast(@"⚡ Ban-Safe Preset", CH_ACCENT);
+    showQualityToast(@"Ban-Safe Preset applied", CH_ACCENT);
     [self populate];
 }
-- (void)enableTap { gEnabled = !gEnabled; savePrefs(); if (!gEnabled) clearArrow(); [self populate]; }
+- (void)enableTap {
+    gEnabled = !gEnabled; savePrefs(); if (!gEnabled) clearArrow();
+    styleFloatBtn();
+    [self populate];
+}
 - (void)debugTap {
     [self animateOut];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showDebugLog(); });
@@ -1780,13 +1902,13 @@ static void updateFloatBtn(NSString *text) {
         if (!gFloatBtn) return;
         [gFloatBtn setTitle:text forState:UIControlStateNormal];
 
-        CGFloat w = (text.length > 2) ? 56 : 40;
-        CGFloat h = 32;
+        CGFloat w = (text.length > 2) ? 58 : 44;
+        CGFloat h = (text.length > 2) ? 34 : 44;
         CGRect f = gFloatBtn.frame;
         gFloatBtn.frame = CGRectMake(f.origin.x, f.origin.y, w, h);
         gFloatBtn.titleLabel.font = (text.length > 2)
             ? [UIFont boldSystemFontOfSize:13]
-            : [UIFont systemFontOfSize:20];
+            : [UIFont systemFontOfSize:21];
     });
 }
 
@@ -1795,16 +1917,19 @@ static void showQualityToast(NSString *text, UIColor *color) {
         if (!gFloatBtn || !gBtnWin) return;
         UILabel *toast = [[UILabel alloc] init];
         toast.text = text;
-        toast.font = [UIFont boldSystemFontOfSize:13];
+        toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         toast.textColor = [UIColor whiteColor];
-        toast.backgroundColor = [(color ?: [UIColor darkGrayColor]) colorWithAlphaComponent:0.92];
+        toast.numberOfLines = 1;
+        toast.backgroundColor = [(color ?: [UIColor darkGrayColor]) colorWithAlphaComponent:0.94];
         toast.textAlignment = NSTextAlignmentCenter;
-        toast.layer.cornerRadius = 9;
+        toast.layer.cornerRadius = 12;
+        toast.layer.borderWidth = 1;
+        toast.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.15].CGColor;
         toast.clipsToBounds = YES;
         [toast sizeToFit];
-        CGFloat w = toast.bounds.size.width + 20, h = 24;
+        CGFloat w = toast.bounds.size.width + 28, h = 30;
         CGPoint c = gFloatBtn.center;
-        toast.frame = CGRectMake(c.x - w / 2, c.y - 40, w, h);
+        toast.frame = CGRectMake(c.x - w / 2, c.y - 44, w, h);
         toast.alpha = 0;
         [gBtnWin addSubview:toast];
         [UIView animateWithDuration:0.2 animations:^{ toast.alpha = 1; }];
@@ -2082,7 +2207,7 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
     }
 
     dbg([NSString stringWithFormat:@"autoplay: %@", uci]);
-    showQualityToast(@"▶ Auto Play", CH_ACCENT);
+    showQualityToast(@"Auto Play", CH_ACCENT);
 
     chFakeTouchFire(fromWin, win, UITouchPhaseBegan);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2411,6 +2536,64 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
     return 0;
 }
 
+static void fetchMove(NSString *fen);
+
+// Shared handler for Stockfish-style UCI results (used by both the embedded
+// Stockfish and the Komodo subprocess).
+static void handleEngineLines(const EngineLine *lines, int count, int elo,
+                              NSString *snap, BOOL stmWhite, UIView *drawBoard) {
+    int pick = (count > 0) ? humanizedPickIndex(lines, count, elo) : 0;
+    if (pick > 0) dbg([NSString stringWithFormat:@"humanized: played #%d of %d", pick + 1, count]);
+    NSString *bm = (count > 0) ? [NSString stringWithUTF8String:lines[pick].move] : nil;
+    BOOL hasScore = (count > 0) ? lines[0].hasScore : NO;
+    BOOL lmate = (count > 0) ? lines[0].isMate : NO;
+    int  lscore = (count > 0) ? lines[0].score : 0;
+
+    int myColor = gMyColor;
+    NSMutableArray *extras = [NSMutableArray array];
+    for (int i = 0; i < count; i++) {
+        if (i == pick) continue;
+        NSString *mv = [NSString stringWithUTF8String:lines[i].move];
+        double evWhite = 0; BOOL cm = NO; int cMate = 0;
+        if (lines[i].hasScore) {
+            if (lines[i].isMate) { cm = YES; cMate = stmWhite ? lines[i].score : -lines[i].score; }
+            else { double cp = lines[i].score / 100.0; evWhite = stmWhite ? cp : -cp; }
+        }
+        double evUs = (myColor == 1) ? -evWhite : evWhite;
+        int mateUs  = (myColor == 1) ? -cMate : cMate;
+        [extras addObject:@{"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
+    }
+
+    double secondWhite = 0; BOOL have2nd = NO;
+    if (count >= 2 && lines[1].hasScore && !lines[1].isMate) {
+        double cp = lines[1].score / 100.0;
+        secondWhite = stmWhite ? cp : -cp;
+        have2nd = YES;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gFetching = NO;
+        if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
+            NSString *next = [gPendingFen copy];
+            gPendingFen = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(next); });
+        } else {
+            gPendingFen = nil;
+        }
+        if (![snap isEqualToString:gLastFen]) { dbg(@"stale resp"); return; }
+        if (!bm.length || [bm isEqualToString:@"(none)"]) {
+            dbg(@"no bestmove"); return;
+        }
+
+        double rawWhite = 0; int mateIn = 0; BOOL mate = NO;
+        if (hasScore) {
+            if (lmate) { mate = YES; mateIn = stmWhite ? lscore : -lscore; }
+            else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
+        }
+        applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard);
+        if (gTrackQuality) noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
+    });
+}
+
 static void fetchMove(NSString *fen) {
     if (!gEnabled || !fen.length) return;
     if (!fenHasBothKings(fen)) return;
@@ -2432,8 +2615,8 @@ static void fetchMove(NSString *fen) {
 
     BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
 
-    if (gUseMaia) ensureMaiaLoaded();
-    if (gUseMaia && MaiaAvailable()) {
+    if (gEngine == ENG_MAIA) ensureMaiaLoaded();
+    if (gEngine == ENG_MAIA && MaiaAvailable()) {
         dbg([NSString stringWithFormat:@"maia elo%ld: %@", (long)gElo,
              [fen substringToIndex:MIN(fen.length, 45)]]);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -2494,60 +2677,24 @@ static void fetchMove(NSString *fen) {
     int multipv = gTrackQuality ? MAX((int)gArrowCount, 2) : (int)gArrowCount;
     if (gElo < 1600) multipv = MAX(multipv, 8);
     else if (gElo < 2000) multipv = MAX(multipv, 4);
-    EngineGo([fen UTF8String], (int)depth, (int)gElo, multipv,
-             ^(const EngineLine *lines, int count) {
 
-        int pick = (count > 0) ? humanizedPickIndex(lines, count, (int)gElo) : 0;
-        if (pick > 0) dbg([NSString stringWithFormat:@"humanized: played #%d of %d", pick + 1, count]);
-        NSString *bm = (count > 0) ? [NSString stringWithUTF8String:lines[pick].move] : nil;
-        BOOL hasScore = (count > 0) ? lines[0].hasScore : NO;
-        BOOL lmate = (count > 0) ? lines[0].isMate : NO;
-        int  lscore = (count > 0) ? lines[0].score : 0;
+    EngineResultBlock searchDone = ^(const EngineLine *lines, int count) {
+        handleEngineLines(lines, count, (int)gElo, snap, stmWhite, drawBoard);
+    };
 
-        int myColor = gMyColor;
-        NSMutableArray *extras = [NSMutableArray array];
-        for (int i = 0; i < count; i++) {
-            if (i == pick) continue;
-            NSString *mv = [NSString stringWithUTF8String:lines[i].move];
-            double evWhite = 0; BOOL cm = NO; int cMate = 0;
-            if (lines[i].hasScore) {
-                if (lines[i].isMate) { cm = YES; cMate = stmWhite ? lines[i].score : -lines[i].score; }
-                else { double cp = lines[i].score / 100.0; evWhite = stmWhite ? cp : -cp; }
-            }
-            double evUs = (myColor == 1) ? -evWhite : evWhite;
-            int mateUs  = (myColor == 1) ? -cMate : cMate;
-            [extras addObject:@{@"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
+    if (gEngine == ENG_KOMODO) {
+        KomodoStart();
+        if (KomodoAvailable()) {
+            KomodoGo([fen UTF8String], (int)depth, (int)gElo, (int)gKomodoPers, multipv, searchDone);
+            return;
         }
-
-        double secondWhite = 0; BOOL have2nd = NO;
-        if (count >= 2 && lines[1].hasScore && !lines[1].isMate) {
-            double cp = lines[1].score / 100.0;
-            secondWhite = stmWhite ? cp : -cp;
-            have2nd = YES;
+        if (!gKomodoWarned) {
+            gKomodoWarned = YES;
+            showQualityToast(@"Komodo binary not found — using Stockfish", [UIColor systemOrangeColor]);
+            dbg(@"komodo: binary not found, falling back to stockfish");
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            gFetching = NO;
-            if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
-                NSString *next = [gPendingFen copy];
-                gPendingFen = nil;
-                dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(next); });
-            } else {
-                gPendingFen = nil;
-            }
-            if (![snap isEqualToString:gLastFen]) { dbg(@"stale resp"); return; }
-            if (!bm.length || [bm isEqualToString:@"(none)"]) {
-                dbg(@"no bestmove"); return;
-            }
-
-            double rawWhite = 0; int mateIn = 0; BOOL mate = NO;
-            if (hasScore) {
-                if (lmate) { mate = YES; mateIn = stmWhite ? lscore : -lscore; }
-                else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
-            }
-            applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard);
-            if (gTrackQuality) noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
-        });
-    });
+    }
+    EngineGo([fen UTF8String], (int)depth, (int)gElo, multipv, searchDone);
 }
 
 static __weak id gEngineCtrl = nil;
@@ -3792,7 +3939,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.5.2 (SF18 + Maia3)");
+    dbg(@"loaded v2.6.0 (SF18 + Maia3 + Komodo)");
     EngineStart();
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
