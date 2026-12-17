@@ -41,7 +41,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "layout/Library/Application Support/Chess"
-          gh release download maia-model --repo "${{ github.repository }}" --pattern "maia3_5m.mlpackage.zip" --output model.zip
+          gh release download maia-model --repo "${{ github.repository }}" --pattern "maia3_5m.mlpackage.zip" --output model.zip \
+            || gh release download maia-model --repo "itzzace/chess-assistant" --pattern "maia3_5m.mlpackage.zip" --output model.zip
           unzip -q model.zip -d "layout/Library/Application Support/Chess"
           chmod -R a+rX "layout/Library/Application Support/Chess"
           find "layout/Library/Application Support/Chess" -maxdepth 2 -print
@@ -70,6 +71,9 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest "$DEB" \
             --title "Chess Assistant (rolling build)" \
-            --notes "Rolling dev build. Use the v2.5.2 release for the stable download." \
+            --notes "Rolling dev build. Use the v2.6.0 release for the stable download." \
             --prerelease
-          gh release upload v2.5.2 "$DEB" --clobber || true
+          gh release view v2.6.0 >/dev/null 2>&1 \
+            || gh release create v2.6.0 "$DEB" --title "Chess Assistant v2.6.0" \
+                 --notes "Adds Komodo/Dragon engine with all 8 personalities and a redesigned settings panel."
+          gh release upload v2.6.0 "$DEB" --clobber || true
