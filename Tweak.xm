@@ -175,16 +175,6 @@ static double evalToWinPct(double pawns, BOOL isMate, int mateIn) {
     return w;
 }
 
-static NSInteger eloToDepth(NSInteger elo) {
-    if (elo >= 3000) return 20;  if (elo >= 2600) return 18;
-    if (elo >= 2400) return 16;  if (elo >= 2200) return 14;
-    if (elo >= 2000) return 13;  if (elo >= 1800) return 12;
-    if (elo >= 1600) return 11;  if (elo >= 1400) return 10;
-    if (elo >= 1200) return 9;   if (elo >= 1000) return 8;
-    if (elo >= 700)  return 6;   if (elo >= 500) return 5;
-    return 4;
-}
-
 static void showQualityToast(NSString *text, UIColor *color);
 static void styleFloatBtn(void);
 static NSString *buildPGN(void);
@@ -1144,11 +1134,6 @@ static NSInteger humanEloForDepth(NSInteger d) {
 
 static NSString *engineName(void) {
     return @"Midnight";
-}
-
-static void clampDepth(void) {
-    if (gDepth < 4) gDepth = 4;
-    if (gDepth > 20) gDepth = 20;
 }
 
 @interface CHSettingsPanel : UIView {
@@ -2186,21 +2171,6 @@ static void readClocks(UIView *board, double *outMine, double *outOpp) {
 
 static NSArray *gSearchMoves = nil;   // candidate moves from the latest search
 static NSString *gFenPrev = nil;      // position at our previous turn
-
-static char pieceAtFen(NSString *fen, int sq) {
-    if (!fen.length || sq < 0 || sq > 63) return 0;
-    NSString *pl = [[fen componentsSeparatedByString:@" "] firstObject];
-    if (!pl.length) return 0;
-    int rank = 7, file = 0;
-    for (NSUInteger i = 0; i < pl.length; i++) {
-        unichar ch = [pl characterAtIndex:i];
-        if (ch == '/') { rank--; file = 0; continue; }
-        if (ch >= '1' && ch <= '8') { file += ch - '0'; continue; }
-        if (rank * 8 + file == sq) return (char)ch;
-        file++;
-    }
-    return 0;
-}
 
 static int pieceValue(char p) {
     switch (p) {
