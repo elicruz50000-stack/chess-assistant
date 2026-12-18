@@ -36,6 +36,8 @@
 #define PREF_APJITEN  @"ChessAssist_AutoPlayJitterEnabled"
 #define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
 #define PREF_BOTMODE  @"ChessAssist_BotMode"
+#define PREF_OPENAUTO @"ChessAssist_OpeningAuto"
+#define PREF_OPENNAME @"ChessAssist_OpeningName"
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
 static NSString *gPendingFen = nil;
@@ -77,6 +79,8 @@ static double gAutoPlayJitterRange = 1.0;
 static NSString *gLastAutoPlayed = nil;
 static BOOL   gBotMode = NO;        // full-strength self-playing bot with pace control
 static double gBotBaseTime = -1.0;  // our clock at the start of the game (time control)
+static BOOL     gOpeningAuto = YES; // premove-speed opening repertoire (White)
+static NSString *gBookOpening = @"Catalan";
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -127,11 +131,16 @@ static void savePrefs(void) {
     [d setBool:gAutoPlayJitterEnabled forKey:PREF_APJITEN];
     [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
     [d setBool:gBotMode forKey:PREF_BOTMODE];
+    [d setBool:gOpeningAuto forKey:PREF_OPENAUTO];
+    if (gBookOpening) [d setObject:gBookOpening forKey:PREF_OPENNAME];
     [d synchronize];
 }
 static void loadPrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     if ([d objectForKey:PREF_ENABLED]) gEnabled = [d boolForKey:PREF_ENABLED];
+    if ([d objectForKey:PREF_OPENAUTO]) gOpeningAuto = [d boolForKey:PREF_OPENAUTO];
+    NSString *bn = [d stringForKey:PREF_OPENNAME];
+    if (bn.length) gBookOpening = bn;
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
     if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
     if ([d objectForKey:PREF_ALPHA])  gArrowAlpha = [d doubleForKey:PREF_ALPHA];
@@ -1562,6 +1571,8 @@ static NSString *engineName(void) {
             [self rowTitle:@"Bot Mode" control:[self switchOn:gBotMode sel:@selector(swBotMode:)]],
             [self rowTitle:@"Auto Recapture" control:[self switchOn:gAutoRecap sel:@selector(swAutoRecap:)]],
             [self rowTitle:@"Flag Mode" control:[self switchOn:gFlagMode sel:@selector(swFlagMode:)]],
+            [self rowTitle:@"Opening Auto" control:[self switchOn:gOpeningAuto sel:@selector(swOpeningAuto:)]],
+            [self openingBtn],
             [self sep],
             [self rowTitle:@"Move Delay" control:_apDelayValue],
             [self sliderRow:apDelay],
@@ -1569,7 +1580,7 @@ static NSString *engineName(void) {
             [self rowTitle:@"Jitter" control:[self switchOn:gAutoPlayJitterEnabled sel:@selector(swAutoJitter:)]],
             [self rowTitle:@"Jitter Range" control:_apJitterValue],
             [self sliderRow:apJitter],
-            [self lbl:@"Bot Mode: GM strength, self-paced by the clock. Auto Recapture: takes back material naturally when the opponent grabs a piece. Flag Mode: premove-speed replies under 10 seconds." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
+            [self lbl:@"Opening Auto: plays your repertoire at premove speed (~0.1s) while the game stays on book, then the engine takes over. Works as White." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
         apCol.axis = UILayoutConstraintAxisVertical; apCol.spacing = 12;
         [_stack addArrangedSubview:[self group:apCol]];
 
@@ -1671,6 +1682,55 @@ static NSString *engineName(void) {
     savePrefs();
     dbg([NSString stringWithFormat:@"flag mode: %@", gFlagMode ? @"ON (premove under 10s)" : @"OFF"]);
 }
+- (void)swOpeningAuto:(UISwitch *)s {
+    gOpeningAuto = s.on;
+    savePrefs();
+    gLastAutoPlayed = nil;
+    dbg([NSString stringWithFormat:@"opening auto: %@ (%@)", gOpeningAuto ? @"ON" : @"OFF", gBookOpening]);
+}
+- (UIButton *)openingBtn {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    NSString *label = gOpeningAuto ? gBookOpening : @"Off";
+    [b setTitle:[NSString stringWithFormat:@"Repertoire · %@", label] forState:UIControlStateNormal];
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    b.backgroundColor = CH_TILE; b.layer.cornerRadius = 13;
+    b.layer.borderWidth = 1; b.layer.borderColor = CH_TILE_BORDER.CGColor;
+    [b.heightAnchor constraintEqualToConstant:44].active = YES;
+    [b addTarget:self action:@selector(openingTap) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+- (void)openingTap {
+    UIAlertController *ac = [UIAlertController
+        alertControllerWithTitle:@"Opening Autopilot"
+        message:@"Pre-move repertoire, played at ~0.1s while the game stays on book (as White)."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *options = @[@"Catalan", @"London System", @"English, Reversed Sicilian"];
+    for (NSString *opt in options) {
+        NSString *title = [gBookOpening isEqualToString:opt] ? [opt stringByAppendingString:@"  ✓"] : opt;
+        NSString *sel = opt;
+        [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *_) {
+                gBookOpening = sel;
+                gOpeningAuto = YES;
+                savePrefs();
+                dbg([NSString stringWithFormat:@"opening: %@", sel]);
+                [self populate];
+            }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *_) { hideMenu(); }]];
+    UIPopoverPresentationController *pop = ac.popoverPresentationController;
+    if (pop) {
+        UIView *v = menuWin().rootViewController.view;
+        pop.sourceView = v;
+        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
+        pop.permittedArrowDirections = 0;
+    }
+    showAC(ac);
+}
 - (void)apDelaySlide:(UISlider *)s {
     double v = round(s.value * 10.0) / 10.0; s.value = v;
     _apDelayValue.text = [NSString stringWithFormat:@"%.1fs", v];
@@ -1721,6 +1781,7 @@ static NSString *engineName(void) {
     gAutoPlayJitterRange = 1.0;
     gAutoRecap    = YES;
     gFlagMode     = YES;
+    gOpeningAuto  = YES;
     gLastFen      = nil;
     gLastAutoPlayed = nil;
     savePrefs();
@@ -2231,6 +2292,112 @@ static NSString *findRecapture(NSString *curFen) {
     return nil;
 }
 
+#pragma mark - Opening autopilot (book)
+
+// White repertoire lines, alternating white/black uci from move 1. When the
+// opponent steps off the line, the engine takes over.
+static NSArray<NSArray<NSString *> *> *bookLinesFor(NSString *opening) {
+    if ([opening isEqualToString:@"Catalan"]) {
+        return @[
+            // 1.d4 Nf6 2.c4 e6 3.g3 d5 4.Bg2 Be7 5.Nf3 O-O 6.O-O
+            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"d7d5",
+              @"f1g2", @"f8e7", @"g1f3", @"e8g8", @"e1g1"],
+            // 1.d4 Nf6 2.c4 e6 3.g3 d5 4.Bg2 dxc4 5.Nf3 Bc7? — simple Nf3follow-up
+            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"d7d5",
+              @"f1g2", @"d5c4", @"g1f3", @"b8d7", @"e1g1"],
+            // 1.d4 Nf6 2.c4 e6 3.g3 Bb4+ 4.Bd2 Be7 5.Bg2 O-O 6.Nf3 d5 7.O-O
+            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"f8b4",
+              @"c1d2", @"b4e7", @"f1g2", @"e8g8", @"g1f3", @"d7d5", @"e1g1"],
+            // 1.d4 Nf6 2.c4 e6 3.Nf3 d5 4.g3 Be7 5.Bg2 O-O 6.O-O
+            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g1f3", @"d7d5",
+              @"g2g3", @"f8e7", @"f1g2", @"e8g8", @"e1g1"],
+            // 1.d4 Nf6 2.c4 d5 3.g3 e6 4.Bg2 Be7 5.Nf3 O-O 6.O-O
+            @[@"d2d4", @"g8f6", @"c2c4", @"d7d5", @"g2g3", @"e7e6",
+              @"f1g2", @"f8e7", @"g1f3", @"e8g8", @"e1g1"],
+        ];
+    }
+    if ([opening isEqualToString:@"London System"]) {
+        return @[
+            // 1.d4 d5 2.Nf3 Nf6 3.Bf4 e6 4.e3 Be7 5.Bd3 O-O 6.O-O
+            @[@"d2d4", @"d7d5", @"g1f3", @"g8f6", @"c1f4", @"e7e6",
+              @"e2e3", @"f8e7", @"f1d3", @"e8g8", @"e1g1"],
+            // 1.d4 d5 2.Nf3 Nf6 3.Bf4 c5 4.e3 Nc6 5.c3
+            @[@"d2d4", @"d7d5", @"g1f3", @"g8f6", @"c1f4", @"c7c5",
+              @"e2e3", @"b8c6", @"c2c3"],
+        ];
+    }
+    if ([opening isEqualToString:@"English, Reversed Sicilian"]) {
+        return @[
+            // 1.c4 e5 2.Nf3 Nc6 3.Nc3 Nf6 4.g3 Bb4 5.Bg2 O-O 6.O-O
+            @[@"c2c4", @"e7e5", @"g1f3", @"b8c6", @"b1c3", @"g8f6",
+              @"g2g3", @"f8b4", @"f1g2", @"e8g8", @"e1g1"],
+            // 1.c4 e5 2.Nf3 Nc6 3.d4 exd4 4.Nxd4
+            @[@"c2c4", @"e7e5", @"g1f3", @"b8c6", @"d2d4", @"e5d4",
+              @"f3d4"],
+        ];
+    }
+    return nil;
+}
+
+// Next book move for us, or nil if the opening auto is done / opponent left book.
+static NSString *bookNextMove(NSString *fen) {
+    if (gMyColor != 0) return nil;              // repertoire is for White
+    if (!gBookOpening.length) return nil;
+    NSArray *lines = bookLinesFor(gBookOpening);
+    if (!lines || !lines.count) return nil;
+    NSArray *seq = gUciSeq.length ? [gUciSeq componentsSeparatedByString:@" "] : @[];
+    for (NSArray *line in lines) {
+        BOOL ok = YES;
+        for (NSUInteger i = 0; i < seq.count && ok; i++) {
+            if (i >= line.count || ![seq[i] isEqualToString:line[i]]) ok = NO;
+        }
+        if (!ok) continue;
+        if (seq.count % 2 != 0) continue;       // not our turn on this branch
+        if (seq.count >= line.count) return nil; // line finished — engine takes over
+        return line[seq.count];
+    }
+    return nil;
+}
+
+// Called from fetchMove instead of the engine when book covers the position.
+static BOOL tryOpeningBook(NSString *fen, UIView *drawBoard) {
+    if (!gOpeningAuto || !gAutoPlay || !gEnabled) return NO;
+    if (gPuzzleCtx) return NO;
+    if (gMyColor < 0) return NO;
+    if (!fen.length || ![fen isEqualToString:gLastFen]) return NO;
+    if ([fen isEqualToString:gLastAutoPlayed]) return NO;
+    int snapSide = fenSideToMove(fen);
+    if (snapSide < 0 || snapSide != gMyColor) return NO;
+
+    NSString *mv = bookNextMove(fen);
+    if (!mv) return NO;                          // off-book or book finished
+    dbg([NSString stringWithFormat:@"opening auto (%@): %@", gBookOpening, mv]);
+
+    double delay = 0.08 + (arc4random_uniform(1000) / 1000.0) * 0.08; // ~0.1s
+    __block int retries = 0;
+    __block void (^attempt)(void) = nil;
+    __weak void (^weakAttempt)(void) = nil;
+    attempt = ^{
+        if (!gAutoPlay || !gEnabled) return;
+        if (![fen isEqualToString:gLastFen]) return;
+        if ([fen isEqualToString:gLastAutoPlayed]) return;
+        if (playMoveOnBoard(mv, fen, drawBoard)) {
+            gLastAutoPlayed = [fen copy];
+            return;
+        }
+        retries++;
+        if (retries < 15) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), weakAttempt);
+        }
+    };
+    weakAttempt = attempt;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), weakAttempt);
+    gFetching = NO;
+    return YES;                                  // handled — no engine needed
+}
+
 static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap, UIView *preferredBoard) {
     if (!gAutoPlay || !gEnabled) return;
     if (gPuzzleCtx) return;
@@ -2606,6 +2773,9 @@ static void fetchMove(NSString *fen) {
     __block UIView *drawBoard = gDrawBoard ?: gBoardView;
 
     BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
+
+    // opening autopilot: premove-speed book moves while still in book
+    if (tryOpeningBook(fen, drawBoard)) return;
 
     NSInteger depth = gDepth;
     NSInteger searchElo = engineEloForDepth(gDepth);
@@ -3875,7 +4045,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.8.0 (Midnight)");
+    dbg(@"loaded v2.9.0 (Midnight)");
     EngineStart();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
