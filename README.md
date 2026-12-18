@@ -20,7 +20,7 @@ One engine: **Midnight** (Stockfish 18 statically linked with its NNUE nets embe
 - Arrow styling: color by eval or solid green, thin to thick shafts, adjustable opacity
 - A ⚡ button that applies safer settings in one tap (depth 8 ~2300 CCRL, Auto Play off)
 - **Auto Recapture** — when the opponent grabs a piece (minor or better), the bot takes back with natural, randomized timing
-- **Opening Auto** — a premove-speed opening repertoire: Catalan plus London/English as White, a solid QGD/Slav + Caro-Kann/Berlin defense as Black; hands over to the engine the moment the game leaves book
+- **Opening Auto** — Catalan at premove speed for BOTH colors (solid QGD/Slav + Caro-Kann/Berlin defenses as Black); hands over to the engine the moment the game leaves book
 - **Flag Mode** — premove-speed replies whenever your clock drops under 10 seconds
 
 Works in online games, bot games and puzzles.
