@@ -74,5 +74,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload latest "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release upload v2.9.0 "$OUT" --repo "$GITHUB_REPOSITORY" --clobber || true
+          # the deb build briefly deletes the `latest` release while rolling it;
+          # retry uploads so we never lose the IPA to that race
+          for t in latest v2.9.0; do
+            for i in 1 2 3 4 5 6 7 8; do
+              if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                if gh release upload "$t" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber; then break; fi
+              fi
+              echo "retrying $t upload ($i)..."; sleep 15
+            done
+          done
