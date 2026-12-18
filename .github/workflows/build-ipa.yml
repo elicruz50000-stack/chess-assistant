@@ -48,8 +48,8 @@ jobs:
           VER="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null || echo unknown)"
           rm -rf _ver
           echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
-          echo "OUT=ChessAssistant_v2.9.0_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
-          echo "output: ChessAssistant_v2.9.0_Chess${VER}_${IPA_LABEL}.ipa"
+          echo "OUT=ChessAssistant_v2.10.0_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
+          echo "output: ChessAssistant_v2.10.0_Chess${VER}_${IPA_LABEL}.ipa"
 
       - name: Download Chess Assistant .deb
         env:
@@ -76,7 +76,7 @@ jobs:
         run: |
           # the deb build briefly deletes the `latest` release while rolling it;
           # retry uploads so we never lose the IPA to that race
-          for t in latest v2.9.0; do
+          for t in latest v2.10.0; do
             for i in 1 2 3 4 5 6 7 8; do
               if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
                 if gh release upload "$t" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber; then break; fi

@@ -6,7 +6,7 @@ Everything runs locally on the device. No network requests, and no move data lea
 
 ## Features
 
-One engine: **Midnight** (Stockfish 18 statically linked with its NNUE nets embedded, wrapped in a humanizer). Strength is set by **search depth (4–20)** with approximate CCRL labels — low depth plays loose, human-like chess; high depth climbs toward ~3250 CCRL.
+One engine: **Midnight** (Stockfish 18 statically linked with its NNUE nets embedded, wrapped in a humanizer). Strength is set by **search depth (1–20)** with approximate CCRL labels — low depth plays loose, human-like chess; high depth climbs toward ~3250 CCRL.
 
 - Depth slider from 4 to 20, mapped to engine skill limits and shown with approximate CCRL labels
 - Up to 3 candidate arrows, each labeled with its own eval
@@ -20,6 +20,7 @@ One engine: **Midnight** (Stockfish 18 statically linked with its NNUE nets embe
 - Arrow styling: color by eval or solid green, thin to thick shafts, adjustable opacity
 - A ⚡ button that applies safer settings in one tap (depth 8 ~2300 CCRL, Auto Play off)
 - **Auto Recapture** — when the opponent grabs a piece (minor or better), the bot takes back with natural, randomized timing
+- **Opening Auto** — a premove-speed opening repertoire: Catalan plus London/English as White, a solid QGD/Slav + Caro-Kann/Berlin defense as Black; hands over to the engine the moment the game leaves book
 - **Flag Mode** — premove-speed replies whenever your clock drops under 10 seconds
 
 Works in online games, bot games and puzzles.
@@ -44,7 +45,7 @@ Download the iOS 16 or 17 IPA from the [releases page](https://github.com/itzzac
 
 1. Open Chess.com and start any game.
 2. Tap the floating ♟ button to open the settings panel. Long-press it to pause or resume instantly.
-3. Set your depth (4-20, CCRL-shown). Turn on Auto Play, Bot Mode, Auto Recapture or Flag Mode as you like.
+3. Set your depth (1-20, CCRL-shown). Turn on Auto Play, Auto Recapture, Flag Mode or Opening Auto as you like.
 4. Arrows appear on the board when it's your turn. With Auto Play on, the move gets played for you.
 
 Debug Log in the panel shows recent events such as FEN detection, engine responses and which hooks installed. FEN copies the current position.

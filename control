@@ -1,7 +1,7 @@
 Package: com.chess.assistant
 Name: Chess Assistant
 Depends: mobilesubstrate
-Version: 2.9.0
+Version: 2.10.0
 Architecture: iphoneos-arm64
 Description: On-device chess move assistant with the humanized Midnight engine (Stockfish core).
              Depth-based strength with CCRL labels, auto-recapture and flag-mode auto play.
