@@ -2205,7 +2205,7 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
     // relayout between now and the tap, and stale rects tap the wrong square
     __weak UIView *weakBoard = board;
     __weak UIWindow *weakWin = win;
-    dispatch_block_t fireAt = ^(CGPoint from, CGPoint to) {
+    void (^fireAt)(CGPoint, CGPoint) = ^(CGPoint from, CGPoint to) {
         UIView *b = weakBoard;
         UIWindow *w = weakWin ?: b.window;
         if (!b || !w) return;
