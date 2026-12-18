@@ -1,14 +1,14 @@
 # Chess Assistant
 
-On-device chess move assistant for the Chess.com iOS app. It draws suggestions as arrows on the board: the strongest move from a bundled Stockfish 18, or styled play from Komodo with all eight official personalities.
+On-device chess move assistant for the Chess.com iOS app. It draws suggestions as arrows on the board, powered by **Midnight** — a humanized Stockfish 18 core that never plays book-best every move.
 
 Everything runs locally on the device. No network requests, and no move data leaves your phone.
 
 ## Features
 
-Two engines to pick from. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Komodo / Dragon talks UCI to a Dragon (or Komodo 13.2+) binary you place on the device, with all eight official personalities: Default, Aggressive, Defensive, Active, Positional, Endgame, Beginner and Human.
+One engine: **Midnight** (Stockfish 18 statically linked with its NNUE nets embedded, wrapped in a humanizer). Strength is set by **search depth (4–20)** with approximate CCRL labels — low depth plays loose, human-like chess; high depth climbs toward ~3250 CCRL.
 
-- ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
+- Depth slider from 4 to 20, mapped to engine skill limits and shown with approximate CCRL labels
 - Up to 3 candidate arrows, each labeled with its own eval
 - Centipawn or win percentage on the floating button
 - Move Analysis grades every move you play from Brilliant to Blunder, tracks accuracy, and shows the full breakdown in the settings panel
@@ -18,7 +18,9 @@ Two engines to pick from. Stockfish 18 is statically linked with its NNUE nets e
 - One tap copies the current FEN to your clipboard
 - Accuracy stats, move grades and opening tracking reset when a game ends, detected on-device from checkmate or stalemate
 - Arrow styling: color by eval or solid green, thin to thick shafts, adjustable opacity
-- A ⚡ button that applies safer settings in one tap (ELO 1000, Komodo Human personality, Auto Play off)
+- A ⚡ button that applies safer settings in one tap (depth 8 ~2300 CCRL, Auto Play off)
+- **Auto Recapture** — when the opponent grabs a piece (minor or better), the bot takes back with natural, randomized timing
+- **Flag Mode** — premove-speed replies whenever your clock drops under 10 seconds
 
 Works in online games, bot games and puzzles.
 
@@ -42,12 +44,12 @@ Download the iOS 16 or 17 IPA from the [releases page](https://github.com/itzzac
 
 1. Open Chess.com and start any game.
 2. Tap the floating ♟ button to open the settings panel. Long-press it to pause or resume instantly.
-3. Set your ELO and pick an engine — Stockfish for strongest play, Komodo for personality-styled play. Turn on Auto Play or Move Analysis as you like.
+3. Set your depth (4-20, CCRL-shown). Turn on Auto Play, Bot Mode, Auto Recapture or Flag Mode as you like.
 4. Arrows appear on the board when it's your turn. With Auto Play on, the move gets played for you.
 
 Debug Log in the panel shows recent events such as FEN detection, engine responses and which hooks installed. FEN copies the current position.
 
-> Warning: using an assistant breaks Chess.com's fair-play policy and can get your account banned. Anything above roughly 1500 ELO is much easier to detect.
+> Warning: using an assistant breaks Chess.com's fair-play policy and can get your account banned. Anything above roughly depth 12 (~3000 CCRL) is much easier to detect.
 
 ## Building
 
@@ -83,7 +85,7 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 |------|---------|
 | `Tweak.xm` | Main tweak: board/FEN detection, arrow rendering, settings UI, auto play |
 | `engine.mm` | Stockfish embedded via UCI stream redirection (`EngineGo`, FEN legality, legal-move enumeration) |
-| `komodo.mm` | Komodo / Dragon UCI subprocess bridge — personalities, skill levels |
+| `engine.mm` | Stockfish core: embedded UCI via stream redirection (search, legal moves, analysis) |
 | `web/` | Landing page / repo site |
 | `Makefile` | Theos tweak build (`com.chess.assistant`, rootless) |
 | `.github/workflows/` | CI: builds libstockfish.a + .deb, publishes releases & apt repo |

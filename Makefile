@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Chess
 
-Chess_FILES      = Tweak.xm engine.mm komodo.mm
+Chess_FILES      = Tweak.xm engine.mm
 Chess_FRAMEWORKS = UIKit Foundation QuartzCore
 Chess_LIBRARIES  = substrate
 Chess_CFLAGS     = -fobjc-arc -Wno-deprecated-declarations -Isf/src -std=c++17

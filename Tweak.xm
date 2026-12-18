@@ -5,8 +5,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 #import <malloc/malloc.h>
+#import <ctype.h>
+#import <string.h>
 #import "engine.h"
-#import "komodo.h"
 
 // palette: charcoal panel, chess.com-style green accent
 #define CH_ACCENT      [UIColor colorWithRed:0.51 green:0.71 blue:0.30 alpha:1.0]
@@ -27,21 +28,14 @@
 #define PREF_QUALITY @"ChessAssist_TrackQuality"
 #define PREF_EVALLBL @"ChessAssist_EvalLabels"
 #define PREF_EVALBAR @"ChessAssist_EvalBar"
-#define PREF_USEMAIA @"ChessAssist_UseMaia"
-#define PREF_ENGINE  @"ChessAssist_Engine"
-#define PREF_KOMODO_PERS @"ChessAssist_KomodoPersonality"
+#define PREF_DEPTH  @"ChessAssist_Depth"
+#define PREF_AUTORECAP @"ChessAssist_AutoRecapture"
+#define PREF_FLAGMODE  @"ChessAssist_FlagMode"
 #define PREF_AUTOPLAY @"ChessAssist_AutoPlay"
 #define PREF_APDELAY  @"ChessAssist_AutoPlayDelay"
 #define PREF_APJITEN  @"ChessAssist_AutoPlayJitterEnabled"
 #define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
-#define PREF_AP2ND    @"ChessAssist_AutoPlaySecondBest"
-#define PREF_AP2NDPCT @"ChessAssist_AutoPlaySecondBestPct"
 #define PREF_BOTMODE  @"ChessAssist_BotMode"
-#define PREF_CLOCKAWARE @"ChessAssist_ClockAware"
-#define PREF_CLOCKBUF   @"ChessAssist_ClockBuffer"
-#define DEFAULT_ELO  800
-
-static NSInteger gElo     = DEFAULT_ELO;
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
 static NSString *gPendingFen = nil;
@@ -73,19 +67,14 @@ static int    gQ[Q_COUNT] = {0};
 static double gQual2ndWhite = 0;
 static BOOL   gQualHave2nd = NO;
 static BOOL gShowEvalLabels = YES;
-enum { ENG_STOCKFISH = 0, ENG_MAIA = 1 /* retired, kept so old prefs stay valid */, ENG_KOMODO = 2 };
-static NSInteger gEngine = ENG_STOCKFISH;   // active engine
-static NSInteger gKomodoPers = 0;           // index into Komodo personality table
-static BOOL      gKomodoWarned = NO;
+static NSInteger gDepth = 8;                // Midnight engine depth (4-20)
+static BOOL      gAutoRecap = NO;           // auto recapture with natural timing
+static BOOL      gFlagMode = NO;            // instant play under 10 seconds
 static BOOL gAutoPlay = NO;
 static double gAutoPlayDelay = 0.15;
 static BOOL gAutoPlayJitterEnabled = NO;
 static double gAutoPlayJitterRange = 1.0;
-static BOOL gAutoPlaySecondBest = NO;
-static NSInteger gAutoPlaySecondBestPct = 10;
 static NSString *gLastAutoPlayed = nil;
-static BOOL   gClockAware = NO;     // read the on-screen clocks and adapt timing
-static double gClockBuffer = 5.0;   // seconds to always keep in reserve
 static BOOL   gBotMode = NO;        // full-strength self-playing bot with pace control
 static double gBotBaseTime = -1.0;  // our clock at the start of the game (time control)
 static NSMutableString *gUciSeq = nil;
@@ -121,7 +110,6 @@ static void dbg(NSString *msg) {
 
 static void savePrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    [d setInteger:gElo forKey:PREF_ELO];
     [d setBool:gEnabled forKey:PREF_ENABLED];
     [d setBool:gShowWinPct forKey:PREF_WINPCT];
     [d setInteger:gArrowCount forKey:PREF_ARROWS];
@@ -130,23 +118,19 @@ static void savePrefs(void) {
     [d setBool:gArrowEvalColor forKey:PREF_EVALCLR];
     [d setBool:gTrackQuality forKey:PREF_QUALITY];
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
-    [d setInteger:gEngine forKey:PREF_ENGINE];
-    [d setInteger:gKomodoPers forKey:PREF_KOMODO_PERS];
+    [d setInteger:gDepth forKey:PREF_DEPTH];
+    [d setBool:gAutoRecap forKey:PREF_AUTORECAP];
+    [d setBool:gFlagMode forKey:PREF_FLAGMODE];
     [d setBool:gAutoPlay forKey:PREF_AUTOPLAY];
     [d setDouble:gAutoPlayDelay forKey:PREF_APDELAY];
     [d setBool:gShowEvalBar forKey:PREF_EVALBAR];
     [d setBool:gAutoPlayJitterEnabled forKey:PREF_APJITEN];
     [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
-    [d setBool:gClockAware forKey:PREF_CLOCKAWARE];
-    [d setDouble:gClockBuffer forKey:PREF_CLOCKBUF];
     [d setBool:gBotMode forKey:PREF_BOTMODE];
-    [d setBool:gAutoPlaySecondBest forKey:PREF_AP2ND];
-    [d setInteger:gAutoPlaySecondBestPct forKey:PREF_AP2NDPCT];
     [d synchronize];
 }
 static void loadPrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:PREF_ELO]) gElo = [d integerForKey:PREF_ELO];
     if ([d objectForKey:PREF_ENABLED]) gEnabled = [d boolForKey:PREF_ENABLED];
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
     if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
@@ -155,17 +139,17 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
     if ([d objectForKey:PREF_QUALITY]) gTrackQuality = [d boolForKey:PREF_QUALITY];
     if ([d objectForKey:PREF_EVALLBL]) gShowEvalLabels = [d boolForKey:PREF_EVALLBL];
-    if ([d objectForKey:PREF_ENGINE]) {
-        gEngine = [d integerForKey:PREF_ENGINE];
-        if (gEngine < ENG_STOCKFISH || gEngine > ENG_KOMODO) gEngine = ENG_STOCKFISH;
-    } else if ([d objectForKey:PREF_USEMAIA]) {
-        // pre-2.6 pref: boolean Maia toggle — Maia is gone, start on Stockfish
-        gEngine = ENG_STOCKFISH;
+    if ([d objectForKey:PREF_DEPTH]) {
+        gDepth = [d integerForKey:PREF_DEPTH];
+    } else if ([d objectForKey:PREF_ELO]) {
+        // legacy ELO slider -> nearest depth
+        NSInteger e = [d integerForKey:PREF_ELO];
+        NSInteger d = 4 + (e - 400) / 175;
+        gDepth = MAX(4, MIN(20, d));
     }
-    if ([d objectForKey:PREF_KOMODO_PERS]) {
-        gKomodoPers = [d integerForKey:PREF_KOMODO_PERS];
-        if (gKomodoPers < 0 || gKomodoPers >= KomodoPersonalityCount()) gKomodoPers = 0;
-    }
+    if (gDepth < 4) gDepth = 4; if (gDepth > 20) gDepth = 20;
+    if ([d objectForKey:PREF_AUTORECAP]) gAutoRecap = [d boolForKey:PREF_AUTORECAP];
+    if ([d objectForKey:PREF_FLAGMODE]) gFlagMode = [d boolForKey:PREF_FLAGMODE];
     if ([d objectForKey:PREF_AUTOPLAY]) gAutoPlay = [d boolForKey:PREF_AUTOPLAY];
     if ([d objectForKey:PREF_APDELAY]) {
         gAutoPlayDelay = [d doubleForKey:PREF_APDELAY];
@@ -179,19 +163,7 @@ static void loadPrefs(void) {
         if (gAutoPlayJitterRange < 0) gAutoPlayJitterRange = 0;
         if (gAutoPlayJitterRange > 2.0) gAutoPlayJitterRange = 2.0;
     }
-    if ([d objectForKey:PREF_AP2ND]) gAutoPlaySecondBest = [d boolForKey:PREF_AP2ND];
-    if ([d objectForKey:PREF_AP2NDPCT]) {
-        gAutoPlaySecondBestPct = [d integerForKey:PREF_AP2NDPCT];
-    }
-    if (gAutoPlaySecondBestPct < 0) gAutoPlaySecondBestPct = 0;
-    if (gAutoPlaySecondBestPct > 50) gAutoPlaySecondBestPct = 50;
     if ([d objectForKey:PREF_BOTMODE]) gBotMode = [d boolForKey:PREF_BOTMODE];
-    if ([d objectForKey:PREF_CLOCKAWARE]) gClockAware = [d boolForKey:PREF_CLOCKAWARE];
-    if ([d objectForKey:PREF_CLOCKBUF]) {
-        gClockBuffer = [d doubleForKey:PREF_CLOCKBUF];
-        if (gClockBuffer < 1.0) gClockBuffer = 1.0;
-        if (gClockBuffer > 30.0) gClockBuffer = 30.0;
-    }
     if (gArrowCount < 1) gArrowCount = 1; if (gArrowCount > 3) gArrowCount = 3;
 }
 
@@ -321,9 +293,9 @@ static void analyzeUserMove(NSString *oppFen) {
     NSString *beforeFen = [gQualFen copy];
     int    userColor   = gMyColor;
     BOOL   stmWhite    = ([oppFen rangeOfString:@" w "].location != NSNotFound);
-    NSInteger depth    = MAX(14, eloToDepth(gElo)); // stable evals matter more than speed here
+    NSInteger depth    = MAX(14, gDepth); // stable evals matter more than speed here
 
-    EngineGo([oppFen UTF8String], (int)depth, (int)gElo, 1,
+    EngineGo([oppFen UTF8String], (int)depth, 3500, 1,
              ^(const EngineLine *lines, int count) {
         BOOL hs   = count > 0 && lines[0].hasScore;
         BOOL mate = count > 0 && lines[0].isMate;
@@ -1095,8 +1067,6 @@ static void showSettingsMenu(void) {
 }
 @end
 
-static const NSInteger kEloLevels[] = {400,600,800,1000,1200,1400,1600,1800,2000,2200,2400,2800,3200,3500};
-static const int kEloCount = 14;
 static NSString *ecoName(void) {
     if (!gUciSeq || !gUciSeq.length) return nil;
     static NSDictionary<NSString *, NSString *> *sTable = nil;
@@ -1152,47 +1122,33 @@ static NSString *ecoName(void) {
     return best;
 }
 
-static NSString *eloTierName(NSInteger e) {    if (e < 600)  return @"Novice";        if (e < 800)  return @"Beginner";
-    if (e < 1000) return @"Casual";        if (e < 1200) return @"Improving";
-    if (e < 1400) return @"Intermediate";  if (e < 1600) return @"Club";
-    if (e < 1800) return @"Strong Club";   if (e < 2000) return @"Expert";
-    if (e < 2200) return @"Cand. Master";  if (e < 2400) return @"Master";
-    if (e < 2800) return @"IM / GM";       if (e < 3200) return @"Super-GM";
-    if (e < 3500) return @"Engine";        return @"Maximum";
+// depth -> approximate CCRL strength label for Midnight
+static NSInteger ccrlForDepth(NSInteger d) {
+    static const int tbl[] = {1800,1900,2000,2150,2300,2450,2550,2650,2750,2850,2900,3000,3050,3100,3150,3200,3250};
+    if (d < 4) d = 4; if (d > 20) d = 20;
+    return tbl[d - 4];
+}
+
+// engine-side strength limit for a depth (UCI_Elo / Skill Level input)
+static NSInteger engineEloForDepth(NSInteger d) {
+    NSInteger e = 400 + (d - 4) * 175;   // d4=400 ... d20=3200 (full strength)
+    if (e < 400) e = 400; if (e > 3200) e = 3200;
+    return e;
+}
+
+// humanizer input for a depth — capped so Midnight never plays 100% book-best,
+// even at the top: near-equal 2nd choices still appear occasionally.
+static NSInteger humanEloForDepth(NSInteger d) {
+    return MIN(engineEloForDepth(d), 1900);
 }
 
 static NSString *engineName(void) {
-    switch (gEngine) {
-        case ENG_KOMODO: return @"Komodo";
-        default:         return @"Stockfish";
-    }
+    return @"Midnight";
 }
 
-static NSString *komodoPersName(int i) {
-    return [NSString stringWithUTF8String:KomodoPersonalityName(i)];
-}
-static NSString *komodoPersDesc(int i) {
-    return [NSString stringWithUTF8String:KomodoPersonalityDesc(i)];
-}
-
-static const NSInteger *activeEloLevels(int *outCount) {
-    *outCount = kEloCount; return kEloLevels;
-}
-static int activeEloNearestIndex(NSInteger e) {
-    int c = 0; const NSInteger *l = activeEloLevels(&c);
-    int best = 0; long bd = LONG_MAX;
-    for (int i = 0; i < c; i++) { long d = labs((long)(l[i] - e)); if (d < bd) { bd = d; best = i; } }
-    return best;
-}
-static NSInteger activeEloForIndex(int i) {
-    int c = 0; const NSInteger *l = activeEloLevels(&c);
-    if (i < 0) i = 0; if (i >= c) i = c - 1;
-    return l[i];
-}
-static void clampGeloToActiveRange(void) {
-    int c = 0; const NSInteger *l = activeEloLevels(&c);
-    if (gElo < l[0]) gElo = l[0];
-    if (gElo > l[c-1]) gElo = l[c-1];
+static void clampDepth(void) {
+    if (gDepth < 4) gDepth = 4;
+    if (gDepth > 20) gDepth = 20;
 }
 
 @interface CHSettingsPanel : UIView {
@@ -1203,8 +1159,6 @@ static void clampGeloToActiveRange(void) {
     UILabel     *_eloTier;
     UILabel     *_apDelayValue;
     UILabel     *_apJitterValue;
-    UILabel     *_clockBufValue;
-    UILabel     *_apSecondPctValue;
     UILabel     *_opValue;
 }
 @end
@@ -1512,7 +1466,7 @@ static void clampGeloToActiveRange(void) {
         UILabel *status = [self lbl:(gEnabled ? @"Active" : @"Paused") size:13 weight:UIFontWeightSemibold
                                 color:(gEnabled ? CH_ACCENT : [UIColor systemRedColor])];
         UILabel *meta = [self lbl:[NSString stringWithFormat:@"Depth %ld · %@ · Playing %@",
-            (long)eloToDepth(gElo), engineName(),
+            (long)gDepth, engineName(),
             gMyColor == 0 ? @"White" : (gMyColor == 1 ? @"Black" : @"—")] size:13
             weight:UIFontWeightSemibold color:[UIColor colorWithWhite:0.75 alpha:1]];
         UIStackView *sub = [[UIStackView alloc] initWithArrangedSubviews:@[dot, status, meta]];
@@ -1532,44 +1486,24 @@ static void clampGeloToActiveRange(void) {
         [_stack addArrangedSubview:stats];
 
         // ---- ENGINE ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Engine"]];
-        int eloCnt = 0; activeEloLevels(&eloCnt);
+        [_stack addArrangedSubview:[self sectionLabel:@"Midnight Engine"]];
 
-        UISegmentedControl *engSeg = [[UISegmentedControl alloc] initWithItems:@[@"SF18", @"Komodo"]];
-        engSeg.selectedSegmentIndex = (gEngine == ENG_KOMODO) ? 1 : 0;
-        [self styleSeg:engSeg];
-        [engSeg addTarget:self action:@selector(engSeg:) forControlEvents:UIControlEventValueChanged];
-
-        _eloValue = [self lbl:[NSString stringWithFormat:@"%ld", (long)gElo] size:16 weight:UIFontWeightSemibold color:CH_ACCENT];
-        _eloTier  = [self lbl:eloTierName(gElo) size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
+        _eloValue = [self lbl:[NSString stringWithFormat:@"Depth %ld", (long)gDepth] size:16 weight:UIFontWeightSemibold color:CH_ACCENT];
+        _eloTier  = [self lbl:[NSString stringWithFormat:@"~%ld CCRL · humanized", (long)ccrlForDepth(gDepth)] size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
         [_eloValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
         UISlider *elo = [[UISlider alloc] init];
-        elo.minimumValue = 0; elo.maximumValue = eloCnt - 1; elo.value = activeEloNearestIndex(gElo);
+        elo.minimumValue = 4; elo.maximumValue = 20; elo.value = (float)gDepth;
         elo.minimumTrackTintColor = CH_ACCENT;
-        [elo addTarget:self action:@selector(eloSlide:) forControlEvents:UIControlEventValueChanged];
-        [elo addTarget:self action:@selector(eloDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-        NSString *strengthTitle = @"Strength (ELO)";
+        [elo addTarget:self action:@selector(depthSlide:) forControlEvents:UIControlEventValueChanged];
+        [elo addTarget:self action:@selector(depthDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
         UIStackView *eloHdr = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self lbl:strengthTitle size:15 weight:UIFontWeightMedium color:UIColor.whiteColor], _eloValue]];
+            [self lbl:@"Strength (Depth)" size:15 weight:UIFontWeightMedium color:UIColor.whiteColor], _eloValue]];
         eloHdr.axis = UILayoutConstraintAxisHorizontal; eloHdr.distribution = UIStackViewDistributionFill;
 
-        NSMutableArray *eloRows = [NSMutableArray arrayWithArray:@[
-            [self rowTitle:@"Engine" control:engSeg], [self sep],
-            eloHdr, [self sliderRow:elo], _eloTier]];
-        if (gEngine == ENG_KOMODO) {
-            [eloRows addObject:[self sep]];
-            UIButton *persBtn = [self smallBtn:
-                [NSString stringWithFormat:@"Personality · %@", komodoPersName((int)gKomodoPers)]
-                sel:@selector(persTap)];
-            [eloRows addObject:persBtn];
-            if (!KomodoAvailable()) {
-                UILabel *miss = [self lbl:@"Komodo binary not found — put a Dragon/Komodo binary at /var/jb/Library/Application Support/Chess/komodo (or in this app's Documents folder)."
-                                     size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]];
-                miss.numberOfLines = 0;
-                [eloRows addObject:miss];
-            }
-        }
-        UIStackView *eloCol = [[UIStackView alloc] initWithArrangedSubviews:eloRows];
+        UIStackView *eloCol = [[UIStackView alloc] initWithArrangedSubviews:@[
+            eloHdr, [self sliderRow:elo], _eloTier,
+            [self lbl:@"Midnight is humanized Stockfish — it never plays book-best every move. Lower depth plays looser and more human; higher depth climbs toward 3200+ CCRL."
+                 size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
         eloCol.axis = UILayoutConstraintAxisVertical; eloCol.spacing = 8;
         [_stack addArrangedSubview:[self group:eloCol]];
 
@@ -1637,31 +1571,12 @@ static void clampGeloToActiveRange(void) {
         [apJitter addTarget:self action:@selector(apJitterSlide:) forControlEvents:UIControlEventValueChanged];
         [apJitter addTarget:self action:@selector(apJitterDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
 
-        _apSecondPctValue = [self lbl:[NSString stringWithFormat:@"%ld%%", (long)gAutoPlaySecondBestPct]
-                     size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_apSecondPctValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *apSecondPct = [[UISlider alloc] init];
-        apSecondPct.minimumValue = 0.0; apSecondPct.maximumValue = 50.0;
-        apSecondPct.value = gAutoPlaySecondBestPct; apSecondPct.minimumTrackTintColor = CH_ACCENT;
-        [apSecondPct addTarget:self action:@selector(apSecondPctSlide:) forControlEvents:UIControlEventValueChanged];
-        [apSecondPct addTarget:self action:@selector(apSecondPctDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
-        _clockBufValue = [self lbl:[NSString stringWithFormat:@"%.0fs", gClockBuffer]
-                             size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_clockBufValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *clockBuf = [[UISlider alloc] init];
-        clockBuf.minimumValue = 1.0; clockBuf.maximumValue = 30.0;
-        clockBuf.value = gClockBuffer; clockBuf.minimumTrackTintColor = CH_ACCENT;
-        [clockBuf addTarget:self action:@selector(clockBufSlide:) forControlEvents:UIControlEventValueChanged];
-        [clockBuf addTarget:self action:@selector(clockBufDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
         UIStackView *apCol = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self rowTitle:@"Auto Play" control:[self switchOn:gAutoPlay sel:@selector(swAutoPlay:)]],
             [self sep],
             [self rowTitle:@"Bot Mode" control:[self switchOn:gBotMode sel:@selector(swBotMode:)]],
-            [self rowTitle:@"Clock Aware" control:[self switchOn:gClockAware sel:@selector(swClockAware:)]],
-            [self rowTitle:@"Time Buffer" control:_clockBufValue],
-            [self sliderRow:clockBuf],
+            [self rowTitle:@"Auto Recapture" control:[self switchOn:gAutoRecap sel:@selector(swAutoRecap:)]],
+            [self rowTitle:@"Flag Mode" control:[self switchOn:gFlagMode sel:@selector(swFlagMode:)]],
             [self sep],
             [self rowTitle:@"Move Delay" control:_apDelayValue],
             [self sliderRow:apDelay],
@@ -1669,11 +1584,7 @@ static void clampGeloToActiveRange(void) {
             [self rowTitle:@"Jitter" control:[self switchOn:gAutoPlayJitterEnabled sel:@selector(swAutoJitter:)]],
             [self rowTitle:@"Jitter Range" control:_apJitterValue],
             [self sliderRow:apJitter],
-            [self sep],
-            [self rowTitle:@"2nd Move Chance" control:[self switchOn:gAutoPlaySecondBest sel:@selector(swAutoSecondBest:)]],
-            [self rowTitle:@"2nd Move %" control:_apSecondPctValue],
-            [self sliderRow:apSecondPct],
-            [self lbl:@"Bot Mode: plays full GM strength by itself with natural random pacing — bullet timing detected from the clock, occasional long thinks, never flags. Ignores the ELO slider and 2nd Move Chance." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
+            [self lbl:@"Bot Mode: GM strength, self-paced by the clock. Auto Recapture: takes back material naturally when the opponent grabs a piece. Flag Mode: premove-speed replies under 10 seconds." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
         apCol.axis = UILayoutConstraintAxisVertical; apCol.spacing = 12;
         [_stack addArrangedSubview:[self group:apCol]];
 
@@ -1712,19 +1623,20 @@ static void clampGeloToActiveRange(void) {
     }
 }
 
-- (void)eloSlide:(UISlider *)s {
-    int i = (int)roundf(s.value); s.value = i;
-    NSInteger e = activeEloForIndex(i);
-    _eloValue.text = [NSString stringWithFormat:@"%ld%@", (long)e, e > 1500 ? @" ⚠️" : @""];
-    _eloTier.text = eloTierName(e);
+- (void)depthSlide:(UISlider *)s {
+    int d = (int)roundf(s.value);
+    _eloValue.text = [NSString stringWithFormat:@"Depth %d%@", d, d >= 12 ? @" ⚠️" : @""];
+    _eloTier.text = [NSString stringWithFormat:@"~%ld CCRL · humanized", (long)ccrlForDepth(d)];
 }
-- (void)eloDone:(UISlider *)s {
-    gElo = activeEloForIndex((int)roundf(s.value));
+- (void)depthDone:(UISlider *)s {
+    NSInteger d = (NSInteger)lround(s.value);
+    if (d < 4) d = 4; if (d > 20) d = 20;
+    gDepth = d;
     savePrefs(); gLastFen = nil;
-    dbg([NSString stringWithFormat:@"ELO set to %ld (%@)", (long)gElo, engineName()]);
-    if (gElo > 1500) {
+    dbg([NSString stringWithFormat:@"depth set to %ld (~%ld CCRL)", (long)gDepth, (long)ccrlForDepth(gDepth)]);
+    if (gDepth >= 12) {
         UIAlertController *w = [UIAlertController alertControllerWithTitle:@"⚠️ Ban Risk"
-            message:@"Playing above ~1500 strength is much easier for Chess.com's fair-play system to detect and greatly increases your ban risk. Lower ELO is safer."
+            message:@"Depth 12+ (~3000 CCRL) is far above human play and much easier for Chess.com's fair-play system to detect. Lower depth is safer."
             preferredStyle:UIAlertControllerStyleAlert];
         [w addAction:[UIAlertAction actionWithTitle:@"I understand" style:UIAlertActionStyleDestructive handler:nil]];
         [self.window.rootViewController presentViewController:w animated:YES completion:nil];
@@ -1748,49 +1660,6 @@ static void clampGeloToActiveRange(void) {
 - (void)swAnalysis:(UISwitch *)s { gTrackQuality = s.on; savePrefs(); if (!s.on) resetAccuracy(); [self populate]; }
 - (void)swLabels:(UISwitch *)s { gShowEvalLabels = s.on; savePrefs(); redrawArrows(); }
 - (void)swColor:(UISwitch *)s { gArrowEvalColor = s.on; savePrefs(); redrawArrows(); }
-- (void)engSeg:(UISegmentedControl *)s {
-    gEngine = (s.selectedSegmentIndex == 1) ? ENG_KOMODO : ENG_STOCKFISH;
-    clampGeloToActiveRange();
-    savePrefs(); gLastFen = nil;
-    if (gEngine == ENG_KOMODO) KomodoStart();
-    dbg([NSString stringWithFormat:@"engine: %@ — strength range %@",
-         engineName(),
-         gEngine == ENG_KOMODO ? @"400–3500 (personalities)" : @"400–3500"]);
-    [self populate];
-}
-
-- (void)persTap {
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Komodo Personality"
-        message:@"Personalities reshape how Komodo plays, in the style of each name."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    int n = KomodoPersonalityCount();
-    for (int i = 0; i < n; i++) {
-        NSInteger idx = i;
-        NSString *title = [NSString stringWithFormat:@"%@%@ — %@",
-                           komodoPersName(i),
-                           (NSInteger)i == gKomodoPers ? @"  ✓" : @"",
-                           komodoPersDesc(i)];
-        [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *_) {
-                gKomodoPers = idx;
-                savePrefs();
-                gLastFen = nil;
-                dbg([NSString stringWithFormat:@"komodo personality: %@", komodoPersName((int)gKomodoPers)]);
-                [self populate];
-            }]];
-    }
-    [ac addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *_) { hideMenu(); }]];
-    UIPopoverPresentationController *pop = ac.popoverPresentationController;
-    if (pop) {
-        UIView *v = menuWin().rootViewController.view;
-        pop.sourceView = v;
-        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
-        pop.permittedArrowDirections = 0;
-    }
-    showAC(ac);
-}
 - (void)swAutoPlay:(UISwitch *)s {
     gAutoPlay = s.on; savePrefs();
     dbg([NSString stringWithFormat:@"Auto play: %@", gAutoPlay ? @"ON" : @"OFF"]);
@@ -1807,27 +1676,15 @@ static void clampGeloToActiveRange(void) {
     gBotBaseTime = -1.0;
     dbg([NSString stringWithFormat:@"bot mode: %@", gBotMode ? @"ON (full strength, paced)" : @"OFF"]);
 }
-- (void)swAutoSecondBest:(UISwitch *)s {
-    gAutoPlaySecondBest = s.on;
+- (void)swAutoRecap:(UISwitch *)s {
+    gAutoRecap = s.on;
     savePrefs();
+    dbg([NSString stringWithFormat:@"auto recapture: %@", gAutoRecap ? @"ON" : @"OFF"]);
 }
-- (void)swClockAware:(UISwitch *)s {
-    gClockAware = s.on;
+- (void)swFlagMode:(UISwitch *)s {
+    gFlagMode = s.on;
     savePrefs();
-    dbg([NSString stringWithFormat:@"clock aware: %@", gClockAware ? @"ON" : @"OFF"]);
-}
-- (void)clockBufSlide:(UISlider *)s {
-    NSInteger v = (NSInteger)lround(s.value);
-    if (v < 1) v = 1; if (v > 30) v = 30;
-    s.value = (float)v;
-    _clockBufValue.text = [NSString stringWithFormat:@"%.0fs", (double)v];
-}
-- (void)clockBufDone:(UISlider *)s {
-    NSInteger v = (NSInteger)lround(s.value);
-    if (v < 1) v = 1; if (v > 30) v = 30;
-    gClockBuffer = (double)v;
-    savePrefs();
-    dbg([NSString stringWithFormat:@"clock buffer: %lds", (long)v]);
+    dbg([NSString stringWithFormat:@"flag mode: %@", gFlagMode ? @"ON (premove under 10s)" : @"OFF"]);
 }
 - (void)apDelaySlide:(UISlider *)s {
     double v = round(s.value * 10.0) / 10.0; s.value = v;
@@ -1846,20 +1703,6 @@ static void clampGeloToActiveRange(void) {
     gAutoPlayJitterRange = round(s.value * 10.0) / 10.0;
     if (gAutoPlayJitterRange < 0) gAutoPlayJitterRange = 0;
     if (gAutoPlayJitterRange > 2.0) gAutoPlayJitterRange = 2.0;
-    savePrefs();
-}
-- (void)apSecondPctSlide:(UISlider *)s {
-    NSInteger v = (NSInteger)lround(s.value);
-    if (v < 0) v = 0;
-    if (v > 50) v = 50;
-    s.value = (float)v;
-    _apSecondPctValue.text = [NSString stringWithFormat:@"%ld%%", (long)v];
-}
-- (void)apSecondPctDone:(UISlider *)s {
-    NSInteger v = (NSInteger)lround(s.value);
-    if (v < 0) v = 0;
-    if (v > 50) v = 50;
-    gAutoPlaySecondBestPct = v;
     savePrefs();
 }
 - (void)pgnTap {
@@ -1886,14 +1729,13 @@ static void clampGeloToActiveRange(void) {
     gArrowAlpha   = 0.3;
     gShowWinPct   = YES;
     gArrowThick   = 0.7;
-    gEngine       = ENG_KOMODO;
-    gKomodoPers   = KomodoPersonalityCount() - 1; // Human
+    gDepth        = 8;            // ~2300 CCRL, humanized
     gAutoPlay     = NO;
+    gBotMode      = NO;
     gAutoPlayJitterEnabled = NO;
     gAutoPlayJitterRange = 1.0;
-    gAutoPlaySecondBest = NO;
-    gAutoPlaySecondBestPct = 10;
-    gElo          = 1000;
+    gAutoRecap    = YES;
+    gFlagMode     = YES;
     gLastFen      = nil;
     gLastAutoPlayed = nil;
     savePrefs();
@@ -2340,6 +2182,85 @@ static void readClocks(UIView *board, double *outMine, double *outOpp) {
     if (outOpp)  *outOpp  = topSecs;
 }
 
+#pragma mark - Auto recapture
+
+static NSArray *gSearchMoves = nil;   // candidate moves from the latest search
+static NSString *gFenPrev = nil;      // position at our previous turn
+
+static char pieceAtFen(NSString *fen, int sq) {
+    if (!fen.length || sq < 0 || sq > 63) return 0;
+    NSString *pl = [[fen componentsSeparatedByString:@" "] firstObject];
+    if (!pl.length) return 0;
+    int rank = 7, file = 0;
+    for (NSUInteger i = 0; i < pl.length; i++) {
+        unichar ch = [pl characterAtIndex:i];
+        if (ch == '/') { rank--; file = 0; continue; }
+        if (ch >= '1' && ch <= '8') { file += ch - '0'; continue; }
+        if (rank * 8 + file == sq) return (char)ch;
+        file++;
+    }
+    return 0;
+}
+
+static int pieceValue(char p) {
+    switch (p) {
+        case 'P': case 'p': return 1;
+        case 'N': case 'n': case 'B': case 'b': return 3;
+        case 'R': case 'r': return 5;
+        case 'Q': case 'q': return 9;
+    }
+    return 0;
+}
+
+// If the opponent just captured one of our pieces worth 3+ on square X and
+// one of our candidate moves captures back on X, return that move.
+static NSString *findRecapture(NSString *curFen) {
+    if (!gUciSeq.length || !gFenPrev.length) return nil;
+    NSArray *seq = [gUciSeq componentsSeparatedByString:@" "];
+    if (seq.count < 2) return nil;
+    NSString *ourMove  = seq[seq.count - 2];
+    NSString *oppMove  = seq[seq.count - 1];
+    if (oppMove.length < 4 || ourMove.length < 4) return nil;
+
+    // board as it stood after OUR previous move (so the opponent's capture
+    // target holds the piece they just took)
+    char bd[64];
+    memset(bd, 0, sizeof(bd));
+    NSString *pl = [[gFenPrev componentsSeparatedByString:@" "] firstObject];
+    int rank = 7, file = 0;
+    for (NSUInteger i = 0; i < pl.length; i++) {
+        unichar ch = [pl characterAtIndex:i];
+        if (ch == '/') { rank--; file = 0; continue; }
+        if (ch >= '1' && ch <= '8') { file += ch - '0'; continue; }
+        bd[rank * 8 + file] = (char)ch;
+        file++;
+    }
+    // apply our own previous move
+    int of = ([ourMove characterAtIndex:0] - 'a') + ([ourMove characterAtIndex:1] - '1') * 8;
+    int ot = ([ourMove characterAtIndex:2] - 'a') + ([ourMove characterAtIndex:3] - '1') * 8;
+    char moved = bd[of];
+    bd[of] = 0;
+    if (moved) {
+        if (ourMove.length > 4) moved = (char)toupper([ourMove characterAtIndex:4]); // promotion
+        bd[ot] = moved;
+    }
+
+    int oppTo = ([oppMove characterAtIndex:2] - 'a') + ([oppMove characterAtIndex:3] - '1') * 8;
+    char taken = bd[oppTo];
+    if (!taken || pieceValue(taken) < 3) return nil;   // simple: minor+ takes only
+
+    BOOL weWhite = [curFen containsString:@" w "];
+    BOOL takenIsOurs = weWhite ? isupper(taken) : islower(taken);
+    if (!takenIsOurs) return nil;
+
+    for (NSString *mv in gSearchMoves) {
+        if (mv.length >= 4 &&
+            [mv characterAtIndex:2] == [oppMove characterAtIndex:2] &&
+            [mv characterAtIndex:3] == [oppMove characterAtIndex:3]) return mv;
+    }
+    return nil;
+}
+
 static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap, UIView *preferredBoard) {
     if (!gAutoPlay || !gEnabled) return;
     if (gPuzzleCtx) return;
@@ -2351,9 +2272,14 @@ static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap
     if (snapSide < 0 || snapSide != gMyColor) { dbg(@"autoplay: not our turn, skip"); return; }
 
     NSString *chosen = bestmove;
-    if (!gBotMode && gAutoPlaySecondBest && altMove.length >= 4 && ![altMove isEqualToString:bestmove]) {
-        uint32_t chance = (uint32_t)MAX(0, MIN(100, (int)gAutoPlaySecondBestPct));
-        if (chance > 0 && arc4random_uniform(100) < chance) chosen = altMove;
+    BOOL usedRecapture = NO;
+    if (gAutoRecap) {
+        NSString *recap = findRecapture(fenSnap);
+        if (recap.length >= 4 && ![recap isEqualToString:bestmove]) {
+            chosen = recap;
+            usedRecapture = YES;
+            dbg([NSString stringWithFormat:@"auto recapture: %@", recap]);
+        }
     }
 
     double delay = gAutoPlayDelay;
@@ -2361,7 +2287,7 @@ static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap
     // bot mode: pace by detected time control, randomised every move so it
     // never looks machine-like. Clock reading also anchors the time control.
     double clockNow = -1.0;
-    if (gClockAware || gBotMode) {
+    if (gBotMode || gFlagMode) {
         readClocks(preferredBoard, &clockNow, NULL);
         if (clockNow >= 0.0) {
             if (gBotBaseTime < 0.0 || clockNow > gBotBaseTime) gBotBaseTime = clockNow;
@@ -2382,15 +2308,16 @@ static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap
         delay += jit;
     }
 
-    // clock-aware pacing: never flag — instant when the buffer is threatened.
-    if ((gClockAware || gBotMode) && clockNow >= 0.0) {
-        double budget = clockNow - gClockBuffer;
-        double capped = (budget < 0.4) ? 0.0 : MIN(delay, budget * 0.4);
-        if (clockNow < 20.0) capped = MIN(capped, 1.0);   // scramble mode
-        if (capped < delay) {
-            dbg([NSString stringWithFormat:@"clock aware: %.1fs on clock -> delay %.2fs", clockNow, capped]);
-            delay = capped;
-        }
+    // flag mode: under 10 seconds, premove-speed replies
+    if (gFlagMode && clockNow >= 0.0 && clockNow < 10.0) {
+        delay = 0.05 + (arc4random_uniform(1000) / 1000.0) * 0.08;
+        dbg([NSString stringWithFormat:@"flag mode: %.1fs on clock -> premove", clockNow]);
+    }
+
+    // a recapture must never look instant
+    if (usedRecapture) {
+        double floorD = 0.35 + (arc4random_uniform(1000) / 1000.0) * 0.25;
+        if (delay < floorD) delay = floorD;
     }
 
     if (delay < 0.0) delay = 0.0;
@@ -2633,8 +2560,7 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
 
 static void fetchMove(NSString *fen);
 
-// Shared handler for Stockfish-style UCI results (used by both the embedded
-// Stockfish and the Komodo subprocess).
+// Shared handler for Midnight (Stockfish-core) UCI results.
 static void handleEngineLines(const EngineLine *lines, int count, int elo,
                               NSString *snap, BOOL stmWhite, UIView *drawBoard) {
     int pick = (count > 0) ? humanizedPickIndex(lines, count, elo) : 0;
@@ -2701,6 +2627,7 @@ static void fetchMove(NSString *fen) {
     }
     if (gFetching) { gPendingFen = [fen copy]; return; }
 
+    gFenPrev = gLastFen;      // position at our previous turn (for recapture detection)
     gLastFen = [fen copy];
     gFetching = YES;
     gLastFetch = [NSDate date];
@@ -2710,32 +2637,29 @@ static void fetchMove(NSString *fen) {
 
     BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
 
-    NSInteger depth = eloToDepth(gElo);
-    NSInteger searchElo = gElo;
-    if (gBotMode) { depth = 20; searchElo = 3500; }   // bot: full GM strength, no humanizer
+    NSInteger depth = gDepth;
+    NSInteger searchElo = engineEloForDepth(gDepth);
+    NSInteger humanElo = humanEloForDepth(gDepth);
+    if (gBotMode) { depth = 18; searchElo = 3500; humanElo = 1900; }   // bot: GM strength
+    if (gFlagMode) {
+        double mine = -1.0;
+        readClocks(drawBoard, &mine, NULL);
+        if (mine >= 0.0 && mine < 10.0) {
+            depth = MIN(depth, 14); searchElo = 3500; humanElo = 1900;  // fast + sharp
+            dbg([NSString stringWithFormat:@"flag mode: %.1fs -> fast full-strength search", mine]);
+        }
+    }
     dbg([NSString stringWithFormat:@"fetch d%ld: %@", (long)depth,
          [fen substringToIndex:MIN(fen.length, 45)]]);
 
     int multipv = gTrackQuality ? MAX((int)gArrowCount, 2) : (int)gArrowCount;
-    if (searchElo < 1600) multipv = MAX(multipv, 8);
-    else if (searchElo < 2000) multipv = MAX(multipv, 4);
+    if (humanElo < 1600) multipv = MAX(multipv, 8);
+    else if (humanElo < 2000) multipv = MAX(multipv, 4);
 
     EngineResultBlock searchDone = ^(const EngineLine *lines, int count) {
-        handleEngineLines(lines, count, (int)searchElo, snap, stmWhite, drawBoard);
+        handleEngineLines(lines, count, (int)humanElo, snap, stmWhite, drawBoard);
     };
 
-    if (gEngine == ENG_KOMODO) {
-        KomodoStart();
-        if (KomodoAvailable()) {
-            KomodoGo([fen UTF8String], (int)depth, (int)searchElo, (int)gKomodoPers, multipv, searchDone);
-            return;
-        }
-        if (!gKomodoWarned) {
-            gKomodoWarned = YES;
-            showQualityToast(@"Komodo binary not found — using Stockfish", [UIColor systemOrangeColor]);
-            dbg(@"komodo: binary not found, falling back to stockfish");
-        }
-    }
     EngineGo([fen UTF8String], (int)depth, (int)searchElo, multipv, searchDone);
 }
 
@@ -3981,7 +3905,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.7.1 (SF18 + Komodo)");
+    dbg(@"loaded v2.8.0 (Midnight)");
     EngineStart();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
