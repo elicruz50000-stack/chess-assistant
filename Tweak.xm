@@ -36,7 +36,6 @@
 #define PREF_APJITEN  @"ChessAssist_AutoPlayJitterEnabled"
 #define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
 #define PREF_OPENAUTO @"ChessAssist_OpeningAuto"
-#define PREF_OPENNAME @"ChessAssist_OpeningName"
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
 static NSString *gPendingFen = nil;
@@ -75,7 +74,7 @@ static BOOL   gQualHave2nd = NO;
 static int       gQualCands = 0;         // candidates in the main search (forced detection)
 static NSString *gQualBookMove = nil;    // book move at the graded position, if any
 static BOOL gShowEvalLabels = YES;
-static NSInteger gDepth = 8;                // Midnight engine depth (1-20)
+static NSInteger gDepth = 8;                // Zephyr engine depth (1-20)
 static BOOL      gAutoRecap = NO;           // auto recapture with natural timing
 static BOOL      gFlagMode = NO;            // instant play under 10 seconds
 static BOOL gAutoPlay = NO;
@@ -84,8 +83,7 @@ static BOOL gAutoPlayJitterEnabled = NO;
 static double gAutoPlayJitterRange = 1.0;
 static NSString *gLastAutoPlayed = nil;
 static NSString *gAnalyzeWaiting = nil; // deferred accuracy eval (runs after the game search)
-static BOOL     gOpeningAuto = YES; // premove-speed opening repertoire (White)
-static NSString *gBookOpening = @"Catalan (Both Sides)";
+static BOOL     gOpeningAuto = YES; // premove-speed Catalan book, both colors
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -136,21 +134,12 @@ static void savePrefs(void) {
     [d setBool:gAutoPlayJitterEnabled forKey:PREF_APJITEN];
     [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
     [d setBool:gOpeningAuto forKey:PREF_OPENAUTO];
-    if (gBookOpening) [d setObject:gBookOpening forKey:PREF_OPENNAME];
     [d synchronize];
 }
 static void loadPrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     if ([d objectForKey:PREF_ENABLED]) gEnabled = [d boolForKey:PREF_ENABLED];
     if ([d objectForKey:PREF_OPENAUTO]) gOpeningAuto = [d boolForKey:PREF_OPENAUTO];
-    NSString *bn = [d stringForKey:PREF_OPENNAME];
-    if (bn.length) gBookOpening = bn;
-    // legacy names from earlier builds
-    if ([gBookOpening isEqualToString:@"Catalan"])  gBookOpening = @"Catalan (Both Sides)";
-    if ([gBookOpening isEqualToString:@"Catalan (White)"]) gBookOpening = @"Catalan (Both Sides)";
-    if ([gBookOpening isEqualToString:@"Solid Defense (Black)"]) gBookOpening = @"Catalan (Both Sides)";
-    if ([gBookOpening isEqualToString:@"London System"]) gBookOpening = @"London System (White)";
-    if ([gBookOpening isEqualToString:@"English, Reversed Sicilian"]) gBookOpening = @"English (White)";
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
     if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
     if ([d objectForKey:PREF_ALPHA])  gArrowAlpha = [d doubleForKey:PREF_ALPHA];
@@ -890,7 +879,7 @@ static void showDebugLog(void) {
 
 static void showCredits(void) {
     UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Chess Assistant"
+        alertControllerWithTitle:@"Zephyr"
         message:@"Made by @epicccccc\n\nYouTube: @epicccccc\nDiscord: itzzace.\n\nSF18 + Auto Play by Yousseif\nGitHub: usif-x"
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault
@@ -1023,7 +1012,7 @@ static void showSettingsMenu(void) {
                    gLastMoveQuality.length ? [@"\nLast: " stringByAppendingString:gLastMoveQuality] : @""];
     }
     UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Chess Assistant"
+        alertControllerWithTitle:@"Zephyr"
         message:[NSString stringWithFormat:@"ELO: %ld | %@ | Depth: %ld\nPlaying: %@%@\n\nby @epicccccc",
                  (long)gElo, gEnabled ? @"ON" : @"OFF", (long)eloToDepth(gElo),
                  gMyColor == 0 ? @"White" : (gMyColor == 1 ? @"Black" : @"Unknown"), accLine]
@@ -1186,7 +1175,7 @@ static NSString *ecoName(void) {
     return best;
 }
 
-// depth -> approximate CCRL strength label for Midnight
+// depth -> approximate CCRL strength label for Zephyr
 static NSInteger ccrlForDepth(NSInteger d) {
     static const int tbl[] = {1100,1300,1450,1600,1800,1900,2000,2150,2300,
                               2450,2550,2650,2750,2850,2900,3000,3050,3100,3150,3250};
@@ -1201,14 +1190,14 @@ static NSInteger engineEloForDepth(NSInteger d) {
     return e;
 }
 
-// humanizer input for a depth — capped so Midnight never plays 100% book-best,
+// humanizer input for a depth — capped so Zephyr never plays 100% book-best,
 // even at the top: near-equal 2nd choices still appear occasionally.
 static NSInteger humanEloForDepth(NSInteger d) {
     return MIN(engineEloForDepth(d), 1900);
 }
 
 static NSString *engineName(void) {
-    return @"Midnight";
+    return @"Zephyr";
 }
 
 @interface CHSettingsPanel : UIView {
@@ -1519,7 +1508,7 @@ static NSString *engineName(void) {
         [x addTarget:self action:@selector(closeTap) forControlEvents:UIControlEventTouchUpInside];
         [x setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
         UIStackView *hdr = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self lbl:@"Chess Assistant" size:22 weight:UIFontWeightBold color:UIColor.whiteColor], x]];
+            [self lbl:@"Zephyr" size:22 weight:UIFontWeightBold color:UIColor.whiteColor], x]];
         hdr.axis = UILayoutConstraintAxisHorizontal; hdr.alignment = UIStackViewAlignmentCenter;
         [_stack addArrangedSubview:hdr];
 
@@ -1552,7 +1541,7 @@ static NSString *engineName(void) {
         [_stack addArrangedSubview:stats];
 
         // ---- ENGINE ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Midnight Engine"]];
+        [_stack addArrangedSubview:[self sectionLabel:@"Zephyr Engine"]];
 
         _eloValue = [self lbl:[NSString stringWithFormat:@"Depth %ld", (long)gDepth] size:16 weight:UIFontWeightSemibold color:CH_ACCENT];
         _eloTier  = [self lbl:[NSString stringWithFormat:@"~%ld CCRL · humanized", (long)ccrlForDepth(gDepth)] size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
@@ -1568,7 +1557,7 @@ static NSString *engineName(void) {
 
         UIStackView *eloCol = [[UIStackView alloc] initWithArrangedSubviews:@[
             eloHdr, [self sliderRow:elo], _eloTier,
-            [self lbl:@"Midnight is humanized Stockfish — it never plays book-best every move. Lower depth plays looser and more human; higher depth climbs toward 3200+ CCRL."
+            [self lbl:@"Zephyr is humanized Stockfish — it never plays book-best every move. Lower depth plays looser and more human; higher depth climbs toward 3200+ CCRL."
                  size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
         eloCol.axis = UILayoutConstraintAxisVertical; eloCol.spacing = 8;
         [_stack addArrangedSubview:[self group:eloCol]];
@@ -1643,7 +1632,6 @@ static NSString *engineName(void) {
             [self rowTitle:@"Auto Recapture" control:[self switchOn:gAutoRecap sel:@selector(swAutoRecap:)]],
             [self rowTitle:@"Flag Mode" control:[self switchOn:gFlagMode sel:@selector(swFlagMode:)]],
             [self rowTitle:@"Opening Auto" control:[self switchOn:gOpeningAuto sel:@selector(swOpeningAuto:)]],
-            [self openingBtn],
             [self sep],
             [self rowTitle:@"Move Delay" control:_apDelayValue],
             [self sliderRow:apDelay],
@@ -1750,50 +1738,7 @@ static NSString *engineName(void) {
     gOpeningAuto = s.on;
     savePrefs();
     gLastAutoPlayed = nil;
-    dbg([NSString stringWithFormat:@"opening auto: %@ (%@)", gOpeningAuto ? @"ON" : @"OFF", gBookOpening]);
-}
-- (UIButton *)openingBtn {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    NSString *label = gOpeningAuto ? gBookOpening : @"Off";
-    [b setTitle:[NSString stringWithFormat:@"Repertoire · %@", label] forState:UIControlStateNormal];
-    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    b.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
-    b.backgroundColor = CH_TILE; b.layer.cornerRadius = 13;
-    b.layer.borderWidth = 1; b.layer.borderColor = CH_TILE_BORDER.CGColor;
-    [b.heightAnchor constraintEqualToConstant:44].active = YES;
-    [b addTarget:self action:@selector(openingTap) forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
-- (void)openingTap {
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Opening Autopilot"
-        message:@"Pre-move repertoire, played at ~0.1s while the game stays on book. Catalan (Both Sides) is the default — it plays the Catalan as White and the solid Be7/Slav + Caro-Kann/Berlin defenses as Black."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray *options = @[@"Catalan (Both Sides)", @"London System (White)", @"English (White)"];
-    for (NSString *opt in options) {
-        NSString *title = [gBookOpening isEqualToString:opt] ? [opt stringByAppendingString:@"  ✓"] : opt;
-        NSString *sel = opt;
-        [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *_) {
-                gBookOpening = sel;
-                gOpeningAuto = YES;
-                savePrefs();
-                dbg([NSString stringWithFormat:@"opening: %@", sel]);
-                [self populate];
-            }]];
-    }
-    [ac addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *_) { hideMenu(); }]];
-    UIPopoverPresentationController *pop = ac.popoverPresentationController;
-    if (pop) {
-        UIView *v = menuWin().rootViewController.view;
-        pop.sourceView = v;
-        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
-        pop.permittedArrowDirections = 0;
-    }
-    showAC(ac);
+    dbg([NSString stringWithFormat:@"opening auto: %@", gOpeningAuto ? @"ON (Catalan, both colors)" : @"OFF"]);
 }
 - (void)apDelaySlide:(UISlider *)s {
     double v = round(s.value * 10.0) / 10.0; s.value = v;
@@ -2202,7 +2147,10 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
     showQualityToast(@"Auto Play", CH_ACCENT);
 
     // recompute screen coordinates at fire time: the board can scroll or
-    // relayout between now and the tap, and stale rects tap the wrong square
+    // relayout between now and the tap, and stale rects tap the wrong square.
+    // The move itself is sent as a real DRAG (began -> moved steps -> ended):
+    // the board only completes a move for a drag gesture — tap-tap just
+    // selects the piece and never moves it.
     __weak UIView *weakBoard = board;
     __weak UIWindow *weakWin = win;
     void (^fireAt)(CGPoint, CGPoint) = ^(CGPoint from, CGPoint to) {
@@ -2213,14 +2161,18 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
         CGPoint a = CGPointMake(wr.origin.x + from.x, wr.origin.y + from.y);
         CGPoint z = CGPointMake(wr.origin.x + to.x,   wr.origin.y + to.y);
         chFakeTouchFire(a, w, UITouchPhaseBegan);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            chFakeTouchFire(a, w, UITouchPhaseEnded);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.09 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                chFakeTouchFire(z, w, UITouchPhaseBegan);
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    chFakeTouchFire(z, w, UITouchPhaseEnded);
-                });
+        const int steps = 6;
+        for (int i = 1; i <= steps; i++) {
+            CGFloat t = (CGFloat)i / steps;
+            CGPoint p = CGPointMake(a.x + (z.x - a.x) * t, a.y + (z.y - a.y) * t);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.018 * i * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                chFakeTouchFire(p, w, UITouchPhaseMoved);
             });
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            chFakeTouchFire(z, w, UITouchPhaseEnded);
         });
     };
 
@@ -2374,153 +2326,101 @@ static NSString *findRecapture(NSString *curFen) {
 // Shared play-and-retry used by autoplay and the opening book. Retries keep
 // going while the position is still valid so a slow UI can never strand the
 // autoplay — it retries for up to ~20s instead of silently giving up.
-static void playMoveAttempt(NSString *mv, NSString *fen, UIView *board, double delay) {
-    if (delay < 0.0) delay = 0.0;
-    __block int tries = 0;
-    __block void (^attempt)(void) = nil;
-    __weak void (^weakAttempt)(void) = nil;
-    attempt = ^{
-        if (!gAutoPlay || !gEnabled) return;
-        if (![fen isEqualToString:gLastFen]) return;
-        if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return;
+// One attempt step, chained via a plain C function — no recursive blocks
+// (calling a __weak block captured as nil = crash = app closes).
+static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries);
 
-        BOOL fired = NO;
-        if (![fen isEqualToString:gLastAutoPlayed]) {
-            fired = playMoveOnBoard(mv, fen, board);
-            if (fired) gLastAutoPlayed = [fen copy];
-        } else {
-            fired = YES;   // taps already sent — now verifying they actually landed
-        }
-        if (!fired) {
-            tries++;
-            if (tries < 120) {
+static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries) {
+    if (!gAutoPlay || !gEnabled) return;
+    if (![fen isEqualToString:gLastFen]) return;                    // game moved on
+    if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return;     // not our turn
+
+    BOOL tapsAlreadySent = [gLastAutoPlayed isEqualToString:fen];
+    if (!tapsAlreadySent) {
+        BOOL ok = playMoveOnBoard(mv, fen, board);
+        if (!ok) {
+            if (tries < 100) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.17 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), weakAttempt);
+                               dispatch_get_main_queue(), ^{ chPlayStep(mv, fen, board, tries + 1); });
             } else {
                 dbg([NSString stringWithFormat:@"autoplay: failed to play %@", mv]);
             }
             return;
         }
+        gLastAutoPlayed = [fen copy];
+    }
 
-        // VERIFY the synthetic taps really moved the piece. playMoveOnBoard
-        // returns YES as soon as it *fires* the touch chain — if the board
-        // rejected them (view switch, gesture in progress, touch system), we
-        // used to sit stuck here until the user tapped manually. Now: if the
-        // position hasn't advanced after 1.2s and it's still our turn, clear
-        // the "played" marker and replay.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if (!gAutoPlay || !gEnabled) return;
-            if (![fen isEqualToString:gLastFen]) return;          // game advanced — done
-            if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return; // move registered
-            if (![gLastAutoPlayed isEqualToString:fen]) return;   // another attempt running
-            tries++;
-            if (tries >= 14) {
-                dbg([NSString stringWithFormat:@"autoplay: %@ never landed, giving up", mv]);
-                return;
-            }
-            gLastAutoPlayed = nil;                                // didn't land — replay
-            dbg([NSString stringWithFormat:@"autoplay: %@ didn't land, replaying (try %d)", mv, tries]);
-            weakAttempt();
-        });
-    };
-    weakAttempt = attempt;
+    // verify the move actually landed: if the game hasn't advanced after 1.2s
+    // and it's still our turn, the synthetic drag didn't take — replay it
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!gAutoPlay || !gEnabled) return;
+        if (![fen isEqualToString:gLastFen]) return;                  // advanced — done
+        if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return;   // move registered
+        if (![gLastAutoPlayed isEqualToString:fen]) return;           // another attempt owns it
+        if (tries >= 14) {
+            dbg([NSString stringWithFormat:@"autoplay: %@ never landed, giving up", mv]);
+            return;
+        }
+        gLastAutoPlayed = nil;
+        dbg([NSString stringWithFormat:@"autoplay: %@ didn't land, replaying (try %d)", mv, tries]);
+        chPlayStep(mv, fen, board, tries + 1);
+    });
+}
+
+static void playMoveAttempt(NSString *mv, NSString *fen, UIView *board, double delay) {
+    if (delay < 0.0) delay = 0.0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), weakAttempt);
+                   dispatch_get_main_queue(), ^{ chPlayStep(mv, fen, board, 0); });
 }
 
 #pragma mark - Opening autopilot (book)
 
 // White repertoire lines, alternating white/black uci from move 1. When the
 // opponent steps off the line, the engine takes over.
-static NSArray<NSArray<NSString *> *> *bookLinesFor(NSString *opening, NSString *vsFirst) {
-    if ([opening isEqualToString:@"Catalan (Both Sides)"]) {
-        // one repertoire that plays both colors: Catalan as White, and the
-        // solid Catalan-structure defenses (QGD-Be7 / Slav vs d4, Caro-Kann /
-        // Berlin vs e4) as Black — chosen automatically by your color
+// The ONE repertoire: the Catalan, for both colors, always. As White: the
+// Catalan main lines. As Black: the solid defenses with the same Catalan-ish
+// piece structure (QGD-Be7/Slav vs 1.d4, Caro-Kann/Berlin vs 1.e4), picked
+// automatically from the opponent's first move.
+static NSArray<NSArray<NSString *> *> *bookLinesFor(NSString *vsFirst) {
+    if (gMyColor == 1) {
         NSArray *blackVsD4 = @[
-            // 1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Nf3 Be7 (QGD — Be7/Catalan structure)
+            // 1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Nf3 Be7
             @[@"d2d4", @"d7d5", @"c2c4", @"e7e6", @"b1c3", @"g8f6",
               @"g1f3", @"f8e7"],
-            // 1.d4 d5 2.c4 c6 3.Nf3 Nf6 4.Nc3 a6 (solid Slav)
+            // 1.d4 d5 2.c4 c6 3.Nf3 Nf6 4.Nc3 a6
             @[@"d2d4", @"d7d5", @"c2c4", @"c7c6", @"g1f3", @"g8f6",
               @"b1c3", @"a7a6"],
         ];
         NSArray *blackVsE4 = @[
-            // 1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Bf5 5.Nf3 e6 (Caro-Kann)
+            // 1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Bf5 5.Nf3 e6
             @[@"e2e4", @"c7c6", @"d2d4", @"d7d5", @"b1c3", @"d5e4",
               @"f3e4", @"c8f5", @"g1f3", @"e7e6"],
-            // 1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6 (Berlin)
+            // 1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6
             @[@"e2e4", @"e7e5", @"g1f3", @"b8c6", @"f1b5", @"g8f6"],
         ];
-        if (gMyColor == 1) {
-            if ([vsFirst isEqualToString:@"e2e4"]) return blackVsE4;
-            if ([vsFirst isEqualToString:@"d2d4"]) return blackVsD4;
-            return nil;
-        }
-        opening = @"Catalan (White)";   // fall through to the White Catalan set
-    }
-    if ([opening isEqualToString:@"Solid Defense (Black)"]) {
-        // choose the defense by the opponent's actual first move
-        NSArray *sansD4 = @[
-            // 1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Nf3 Be7 (QGD, solid setup)
-            @[@"d2d4", @"d7d5", @"c2c4", @"e7e6", @"b1c3", @"g8f6",
-              @"g1f3", @"f8e7"],
-            // 1.d4 d5 2.c4 c6 3.Nf3 Nf6 4.Nc3 a6 (solid Slav)
-            @[@"d2d4", @"d7d5", @"c2c4", @"c7c6", @"g1f3", @"g8f6",
-              @"b1c3", @"a7a6"],
-        ];
-        NSArray *sansE4 = @[
-            // 1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Bf5 5.Nf3 e6 (Caro-Kann)
-            @[@"e2e4", @"c7c6", @"d2d4", @"d7d5", @"b1c3", @"d5e4",
-              @"f3e4", @"c8f5", @"g1f3", @"e7e6"],
-            // 1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6 (Berlin)
-            @[@"e2e4", @"e7e5", @"g1f3", @"b8c6", @"f1b5", @"g8f6"],
-        ];
-        if ([vsFirst isEqualToString:@"e2e4"]) return sansE4;
-        if ([vsFirst isEqualToString:@"d2d4"]) return sansD4;
+        if ([vsFirst isEqualToString:@"e2e4"]) return blackVsE4;
+        if ([vsFirst isEqualToString:@"d2d4"]) return blackVsD4;
         return nil;
     }
-    if ([opening isEqualToString:@"Catalan (White)"]) {
-        return @[
-            // 1.d4 Nf6 2.c4 e6 3.g3 d5 4.Bg2 Be7 5.Nf3 O-O 6.O-O
-            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"d7d5",
-              @"f1g2", @"f8e7", @"g1f3", @"e8g8", @"e1g1"],
-            // 1.d4 Nf6 2.c4 e6 3.g3 d5 4.Bg2 dxc4 5.Nf3 Bc7? — simple Nf3follow-up
-            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"d7d5",
-              @"f1g2", @"d5c4", @"g1f3", @"b8d7", @"e1g1"],
-            // 1.d4 Nf6 2.c4 e6 3.g3 Bb4+ 4.Bd2 Be7 5.Bg2 O-O 6.Nf3 d5 7.O-O
-            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"f8b4",
-              @"c1d2", @"b4e7", @"f1g2", @"e8g8", @"g1f3", @"d7d5", @"e1g1"],
-            // 1.d4 Nf6 2.c4 e6 3.Nf3 d5 4.g3 Be7 5.Bg2 O-O 6.O-O
-            @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g1f3", @"d7d5",
-              @"g2g3", @"f8e7", @"f1g2", @"e8g8", @"e1g1"],
-            // 1.d4 Nf6 2.c4 d5 3.g3 e6 4.Bg2 Be7 5.Nf3 O-O 6.O-O
-            @[@"d2d4", @"g8f6", @"c2c4", @"d7d5", @"g2g3", @"e7e6",
-              @"f1g2", @"f8e7", @"g1f3", @"e8g8", @"e1g1"],
-        ];
-    }
-    if ([opening isEqualToString:@"London System (White)"]) {
-        return @[
-            // 1.d4 d5 2.Nf3 Nf6 3.Bf4 e6 4.e3 Be7 5.Bd3 O-O 6.O-O
-            @[@"d2d4", @"d7d5", @"g1f3", @"g8f6", @"c1f4", @"e7e6",
-              @"e2e3", @"f8e7", @"f1d3", @"e8g8", @"e1g1"],
-            // 1.d4 d5 2.Nf3 Nf6 3.Bf4 c5 4.e3 Nc6 5.c3
-            @[@"d2d4", @"d7d5", @"g1f3", @"g8f6", @"c1f4", @"c7c5",
-              @"e2e3", @"b8c6", @"c2c3"],
-        ];
-    }
-    if ([opening isEqualToString:@"English (White)"]) {
-        return @[
-            // 1.c4 e5 2.Nf3 Nc6 3.Nc3 Nf6 4.g3 Bb4 5.Bg2 O-O 6.O-O
-            @[@"c2c4", @"e7e5", @"g1f3", @"b8c6", @"b1c3", @"g8f6",
-              @"g2g3", @"f8b4", @"f1g2", @"e8g8", @"e1g1"],
-            // 1.c4 e5 2.Nf3 Nc6 3.d4 exd4 4.Nxd4
-            @[@"c2c4", @"e7e5", @"g1f3", @"b8c6", @"d2d4", @"e5d4",
-              @"f3d4"],
-        ];
-    }
-    return nil;
+
+    return @[
+        // 1.d4 Nf6 2.c4 e6 3.g3 d5 4.Bg2 Be7 5.Nf3 O-O 6.O-O
+        @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"d7d5",
+          @"f1g2", @"f8e7", @"g1f3", @"e8g8", @"e1g1"],
+        // 1.d4 Nf6 2.c4 e6 3.g3 d5 4.Bg2 dxc4 5.Nf3
+        @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"d7d5",
+          @"f1g2", @"d5c4", @"g1f3", @"b8d7", @"e1g1"],
+        // 1.d4 Nf6 2.c4 e6 3.g3 Bb4+ 4.Bd2 Be7 5.Bg2 O-O 6.Nf3 d5 7.O-O
+        @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g2g3", @"f8b4",
+          @"c1d2", @"b4e7", @"f1g2", @"e8g8", @"g1f3", @"d7d5", @"e1g1"],
+        // 1.d4 Nf6 2.c4 e6 3.Nf3 d5 4.g3 Be7 5.Bg2 O-O 6.O-O
+        @[@"d2d4", @"g8f6", @"c2c4", @"e7e6", @"g1f3", @"d7d5",
+          @"g2g3", @"f8e7", @"f1g2", @"e8g8", @"e1g1"],
+        // 1.d4 Nf6 2.c4 d5 3.g3 e6 4.Bg2 Be7 5.Nf3 O-O 6.O-O
+        @[@"d2d4", @"g8f6", @"c2c4", @"d7d5", @"g2g3", @"e7e6",
+          @"f1g2", @"f8e7", @"g1f3", @"e8g8", @"e1g1"],
+    ];
 }
 
 // Next book move for us, or nil if the opening auto is done / opponent left book.
@@ -2528,14 +2428,10 @@ static NSArray<NSArray<NSString *> *> *bookLinesFor(NSString *opening, NSString 
 // odd ones; the black book picks its defense from the opponent's first move.
 static NSString *bookNextMove(NSString *fen) {
     if (gMyColor != 0 && gMyColor != 1) return nil;
-    if (!gBookOpening.length) return nil;
-    // white-only repertoires never drive black replies (and vice versa)
-    BOOL whiteBook = [gBookOpening hasSuffix:@"(White)"];
-    BOOL bothBook  = [gBookOpening isEqualToString:@"Catalan (Both Sides)"];
-    if (!bothBook && (gMyColor == 0) != whiteBook) return nil;
+    if (!gOpeningAuto) return nil;
     NSArray *seq = gUciSeq.length ? [gUciSeq componentsSeparatedByString:@" "] : @[];
     NSString *vsFirst = seq.count ? seq[0] : nil;
-    NSArray *lines = bookLinesFor(gBookOpening, vsFirst);
+    NSArray *lines = bookLinesFor(vsFirst);
     if (!lines || !lines.count) return nil;
     int oursParity = (gMyColor == 0) ? 0 : 1;    // white moves = even plies
     for (NSArray *line in lines) {
@@ -2564,7 +2460,13 @@ static BOOL tryOpeningBook(NSString *fen, UIView *drawBoard) {
 
     NSString *mv = bookNextMove(fen);
     if (!mv) return NO;                          // off-book or book finished
-    dbg([NSString stringWithFormat:@"opening auto (%@): %@", gBookOpening, mv]);
+    dbg([NSString stringWithFormat:@"opening auto (Catalan): %@", mv]);
+
+    // book moves aren't graded: mark the graded position so the accuracy
+    // pipeline doesn't pair the next move with a stale before-eval
+    gQualFen = [fen copy];
+    gQualBookMove = [mv copy];
+    gQualHave = NO;
 
     double delay = 0.08 + (arc4random_uniform(1000) / 1000.0) * 0.08; // ~0.1s
     playMoveAttempt(mv, fen, drawBoard, delay);
@@ -2795,7 +2697,7 @@ static NSString *buildPGN(void) {
 
     NSMutableString *pgn = [NSMutableString string];
     [pgn appendFormat:
-        @"[Event \"Chess Assistant\"]\n"
+        @"[Event \"Zephyr\"]\n"
          "[Site \"?\"]\n"
          "[Date \"%@\"]\n"
          "[Round \"?\"]\n"
@@ -2839,7 +2741,7 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
 
 static void fetchMove(NSString *fen);
 
-// Shared handler for Midnight (Stockfish-core) UCI results.
+// Shared handler for Zephyr (Stockfish-core) UCI results.
 static void handleEngineLines(const EngineLine *lines, int count, int elo,
                               NSString *snap, BOOL stmWhite, UIView *drawBoard) {
     int pick = (count > 0) ? humanizedPickIndex(lines, count, elo) : 0;
@@ -4201,7 +4103,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.11.0 (Midnight)");
+    dbg(@"loaded v2.12.0 (Zephyr)");
     EngineStart();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),

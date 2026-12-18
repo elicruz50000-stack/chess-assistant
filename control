@@ -1,9 +1,9 @@
 Package: com.chess.assistant
-Name: Chess Assistant
+Name: Zephyr
 Depends: mobilesubstrate
-Version: 2.11.0
+Version: 2.12.0
 Architecture: iphoneos-arm64
-Description: On-device chess move assistant with the humanized Midnight engine (Stockfish core).
+Description: On-device chess assistant for Chess.com — humanized Stockfish 19 core.
              Depth-based strength with CCRL labels, auto-recapture and flag-mode auto play.
 Maintainer: epic
 Author: epic

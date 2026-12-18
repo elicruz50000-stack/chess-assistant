@@ -48,10 +48,10 @@ jobs:
           VER="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null || echo unknown)"
           rm -rf _ver
           echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
-          echo "OUT=ChessAssistant_v2.11.0_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
-          echo "output: ChessAssistant_v2.11.0_Chess${VER}_${IPA_LABEL}.ipa"
+          echo "OUT=Zephyr_v2.12.0_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
+          echo "output: Zephyr_v2.12.0_Chess${VER}_${IPA_LABEL}.ipa"
 
-      - name: Download Chess Assistant .deb
+      - name: Download Zephyr .deb
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -76,7 +76,7 @@ jobs:
         run: |
           # the deb build creates/deletes releases while this job runs in
           # parallel (it may run 8+ minutes longer) — retry until it lands
-          for t in latest v2.11.0; do
+          for t in latest v2.12.0; do
             for i in $(seq 1 48); do
               if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
                 if gh release upload "$t" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber; then break; fi

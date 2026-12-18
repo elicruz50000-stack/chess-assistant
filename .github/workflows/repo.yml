@@ -2,7 +2,7 @@ name: Repo
 
 on:
   workflow_run:
-    workflows: ["Build Chess Assistant"]
+    workflows: ["Build Zephyr"]
     types: [completed]
   workflow_dispatch:
 
@@ -39,8 +39,8 @@ jobs:
           gzip -9kf Packages
           date_now="$(date -Ru | sed 's/+0000/GMT/')"
           {
-            echo "Origin: Chess Assistant"
-            echo "Label: Chess Assistant"
+            echo "Origin: Zephyr"
+            echo "Label: Zephyr"
             echo "Suite: stable"
             echo "Version: 1.0"
             echo "Codename: ios"

@@ -1,67 +1,66 @@
-# Chess Assistant
+# Zephyr
 
-On-device chess move assistant for the Chess.com iOS app. It draws suggestions as arrows on the board, powered by **Midnight** — a humanized Stockfish 18 core that never plays book-best every move.
+A chess assistant for the Chess.com iOS app. It sits on top of the game, draws
+moves as arrows on the board, and can play for you if you let it.
 
-Everything runs locally on the device. No network requests, and no move data leaves your phone.
+The engine (Stockfish 19, compiled into the tweak) runs entirely on your
+device. Nothing is sent anywhere.
 
-## Features
+## What it does
 
-One engine: **Midnight** (Stockfish 18 statically linked with its NNUE nets embedded, wrapped in a humanizer). Strength is set by **search depth (1–20)** with approximate CCRL labels — low depth plays loose, human-like chess; high depth climbs toward ~3250 CCRL.
-
-- Depth slider from 4 to 20, mapped to engine skill limits and shown with approximate CCRL labels
-- Up to 3 candidate arrows, each labeled with its own eval
-- Centipawn or win percentage on the floating button
-- Move Analysis grades every move you play from Brilliant to Blunder, tracks accuracy, and shows the full breakdown in the settings panel
-- Auto Play answers for you once your opponent moves. The delay is adjustable from 0 to 5 seconds with about a second of random jitter, and roughly 10% of the time it plays the second-best move so the choices look less mechanical. In puzzles it always plays the correct solution.
-- Long-press the floating ♟ button to pause or resume the assistant right away
-- Live detection of about 40 openings, including the Ruy Lopez, Najdorf, Caro-Kann and Queen's Gambit, shown in the panel
-- One tap copies the current FEN to your clipboard
-- Accuracy stats, move grades and opening tracking reset when a game ends, detected on-device from checkmate or stalemate
-- Arrow styling: color by eval or solid green, thin to thick shafts, adjustable opacity
-- A ⚡ button that applies safer settings in one tap (depth 8 ~2300 CCRL, Auto Play off)
-- **Auto Recapture** — when the opponent grabs a piece (minor or better), the bot takes back with natural, randomized timing
-- **Opening Auto** — Catalan at premove speed for BOTH colors (solid QGD/Slav + Caro-Kann/Berlin defenses as Black); hands over to the engine the moment the game leaves book
-- **Flag Mode** — premove-speed replies whenever your clock drops under 10 seconds
-
-Works in online games, bot games and puzzles.
+- **Arrows** — shows the best move (up to 3 candidates) on the board each turn,
+  labeled with eval or win %.
+- **Auto Play** — plays the moves for you at whatever pace you set, with random
+  jitter so the timing isn't robotic. The move itself is humanized: it never
+  plays the engine's #1 choice every single time.
+- **Opening Auto** — plays the Catalan for both colors at premove speed
+  (~0.1s per move) while the game is still on book. As White you get the
+  Catalan; as Black you get the matching solid setups (QGD/Slav vs 1.d4,
+  Caro-Kann/Berlin vs 1.e4). The moment the opponent steps off book, the
+  engine takes over.
+- **Auto Recapture** — if the opponent takes a piece (minor or better), it
+  takes back on its own. Never instantly, and sometimes with a little pause,
+  so it reads like a human reaction.
+- **Flag Mode** — when your clock hits 10 seconds, replies switch to true
+  premove speed (~0.1s) with a fast full-strength search.
+- **Move Analysis** — grades every move (Brilliant / Great / Book / Best /
+  Excellent / Good / Forced / Inaccuracy / Miss / Mistake / Blunder), tracks
+  accuracy for the whole game and per phase (opening / middlegame / endgame),
+  chess.com-review style.
+- Strength dial is **depth 1–20** with approximate CCRL labels. Depth 4 plays
+  around 1800; depth 20 is near the engine's ceiling (~3300). Even at 20 it
+  stays humanized — the "second best move" dice never fully goes away.
 
 ## Install
 
-### Jailbroken (rootless)
-
-Add the repo in Sileo or Zebra and install:
+Jailbroken (rootless): add the repo in Sileo/Zebra, install, respring:
 
 ```
-https://itzzace.github.io/chess-assistant/
+https://elicruz50000-stack.github.io/chess-assistant/
 ```
 
-Respring after installing, then open Chess.com.
+TrollStore: grab an IPA from the
+[releases](https://github.com/elicruz50000-stack/chess-assistant/releases) and
+sideload it.
 
-### TrollStore (no jailbreak)
+## Using it
 
-Download the iOS 16 or 17 IPA from the [releases page](https://github.com/itzzace/chess-assistant/releases) and sideload it with TrollStore.
+Open Chess.com, start a game, tap the floating ♟ button. Long-press it to
+pause/resume instantly. The ⚡ preset applies the safe settings in one tap
+(depth 8, Auto Play off).
 
-## Usage
-
-1. Open Chess.com and start any game.
-2. Tap the floating ♟ button to open the settings panel. Long-press it to pause or resume instantly.
-3. Set your depth (1-20, CCRL-shown). Turn on Auto Play, Auto Recapture, Flag Mode or Opening Auto as you like.
-4. Arrows appear on the board when it's your turn. With Auto Play on, the move gets played for you.
-
-Debug Log in the panel shows recent events such as FEN detection, engine responses and which hooks installed. FEN copies the current position.
-
-> Warning: using an assistant breaks Chess.com's fair-play policy and can get your account banned. Anything above roughly depth 12 (~3000 CCRL) is much easier to detect.
+> Heads up: this breaks Chess.com's fair-play policy and can get accounts
+> banned. High depth in particular stands out.
 
 ## Building
 
-Requires [Theos](https://theos.dev) with the iOS SDK:
+Needs [Theos](https://theos.dev) and the iOS SDK. CI does everything below
+automatically.
 
 ```bash
-# clone Stockfish and fetch its NNUE nets
-git clone --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfish.git sf
+git clone --depth 1 --branch sf_19 https://github.com/official-stockfish/Stockfish.git sf
 cd sf/src && make net && cd ../..
 
-# cross-compile Stockfish for iOS arm64 into a static lib
 cd sf/src
 SDK=$(xcrun -sdk iphoneos --show-sdk-path)
 CXX=$(xcrun -sdk iphoneos -f clang++)
@@ -73,28 +72,20 @@ for f in $(find . -name '*.cpp'); do
 done
 ar rcs libstockfish.a $(find . -name '*.cpp.o' ! -name 'main.cpp.o')
 cd ../..
-
-# build the deb
 make package FINALPACKAGE=1
 ```
 
-CI does all of this automatically. See [.github/workflows/build.yml](.github/workflows/build.yml).
+## Files
 
-## Project layout
-
-| File | Purpose |
-|------|---------|
-| `Tweak.xm` | Main tweak: board/FEN detection, arrow rendering, settings UI, auto play |
-| `engine.mm` | Stockfish embedded via UCI stream redirection (`EngineGo`, FEN legality, legal-move enumeration) |
-| `engine.mm` | Stockfish core: embedded UCI via stream redirection (search, legal moves, analysis) |
-| `web/` | Landing page / repo site |
-| `Makefile` | Theos tweak build (`com.chess.assistant`, rootless) |
-| `.github/workflows/` | CI: builds libstockfish.a + .deb, publishes releases & apt repo |
+| File | What it is |
+|------|-----------|
+| `Tweak.xm` | Board/FEN detection, arrows, settings panel, auto play, book |
+| `engine.mm` | Stockfish embedded in-process (search, legal moves, evals) |
+| `web/` | Landing page |
+| `.github/workflows/` | CI: builds the deb + IPA, publishes releases |
 
 ## Credits
 
-- Made by @epicccccc ([YouTube](https://youtube.com/@epicccccc), Discord: `itzzace.`)
-- Yousseif ([usif-x](https://github.com/usif-x)) upgraded the engine to Stockfish 18 and added Auto Play with human-like timing and puzzle solving, quick pause, opening detection, Copy FEN, auto stats reset and other tweak updates
-- [Stockfish](https://stockfishchess.org), the GPL v3 chess engine
-
-Licensed under GPL v3 where applicable, because of the Stockfish linkage.
+Original idea by @epicccccc. Engine is
+[Stockfish](https://stockfishchess.org) (GPL v3 — this project is licensed the
+same because of that linkage).

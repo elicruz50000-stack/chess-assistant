@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chess Assistant</title>
+<title>Zephyr</title>
 <style>
 :root {
   --bg: #0e1116;
@@ -76,12 +76,12 @@ footer a { color: var(--accent); text-decoration: none; }
   <header class="hero">
     <div class="logo"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="piece">&#9822;</div>
-    <div class="pill">v2.8.0 &middot; Midnight engine</div>
-    <h1>Chess Assistant</h1>
-    <p class="tag">On-device move suggestions for Chess.com &mdash; the humanized Midnight engine (Stockfish core), with auto-recapture and flag-mode auto play.</p>
+    <div class="pill">v2.12.0 <div class="pill">v2.8.0 &middot; Midnight engine</div>middot; Stockfish 19 engine</div>
+    <h1>Zephyr</h1>
+    <p class="tag">Chess arrows and auto play for Chess.com, powered by a humanized Stockfish 19 core that runs on your device.</p>
     <div class="cta">
-      <a class="btn primary" href="sileo://source/https://itzzace.github.io/chess-assistant/" id="addRepo">&plus; Add to Sileo</a>
-      <a class="btn ghost" href="https://github.com/itzzace/chess-assistant/releases/latest" id="dl">Download</a>
+      <a class="btn primary" href="sileo://source/https://elicruz50000-stack.github.io/chess-assistant/" id="addRepo">&plus; Add to Sileo</a>
+      <a class="btn ghost" href="https://github.com/elicruz50000-stack/chess-assistant/releases/latest" id="dl">Download</a>
     </div>
     <p class="warn">Jailbreak: add the repo. No jailbreak: grab the iOS 16 / 17 IPA and install with TrollStore.</p>
   </header>
@@ -90,20 +90,20 @@ footer a { color: var(--accent); text-decoration: none; }
     <h2>Install</h2>
     <div class="steps">
       <div class="step"><div class="n">1</div><div><strong>Add the repo</strong><p>Tap <em>Add to Sileo</em> above, or add this URL manually in Sileo &rarr; Sources.</p>
-        <div class="repo-url"><span id="repoText">https://itzzace.github.io/chess-assistant/</span><button class="copy" id="copyBtn">Copy</button></div></div></div>
-      <div class="step"><div class="n">2</div><div><strong>Install Chess Assistant</strong><p>Find it in the repo and install, then respring.</p></div></div>
+        <div class="repo-url"><span id="repoText">https://elicruz50000-stack.github.io/chess-assistant/</span><button class="copy" id="copyBtn">Copy</button></div></div></div>
+      <div class="step"><div class="n">2</div><div><strong>Install Zephyr</strong><p>Find it in the repo and install, then respring.</p></div></div>
       <div class="step"><div class="n">3</div><div><strong>Open Chess.com</strong><p>Tap the floating <code>&#9822;</code> button &rarr; settings. Pick your depth (1-20), flip on Auto Play, Opening Auto or Flag Mode, and start a game.</p></div></div>
     </div>
   </section>
 
   <footer>
-    Open source on <a href="https://github.com/itzzace/chess-assistant">GitHub</a>.
+    Open source on <a href="https://github.com/elicruz50000-stack/chess-assistant">GitHub</a>.
     Powered by the <a href="https://stockfishchess.org">Stockfish</a> engine core.
   </footer>
 
 </div>
 <script>
-  var repo = "https://itzzace.github.io/chess-assistant/";
+  var repo = "https://elicruz50000-stack.github.io/chess-assistant/";
   document.getElementById("copyBtn").addEventListener("click", function () {
     navigator.clipboard.writeText(repo).then(function () {
       var b = document.getElementById("copyBtn"); b.textContent = "Copied"; setTimeout(function(){ b.textContent = "Copy"; }, 1500);
