@@ -12,6 +12,7 @@
 
 #include <atomic>
 
+#include "attacks.h"
 #include "bitboard.h"
 #include "misc.h"
 #include "movegen.h"
@@ -201,10 +202,11 @@ void engineThread() {
     static char arg0[] = "stockfish";
     char *argv[] = { arg0, nullptr };
 
-    Bitboards::init();
+    Attacks::init();
     Position::init();
 
-    static UCIEngine uci(1, argv);
+    static CommandLine cli(1, argv);
+    static UCIEngine uci(std::move(cli));
     Tune::init(uci.engine_options());
 
     gEngineReady.store(true);
