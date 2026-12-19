@@ -8,6 +8,7 @@
 #import <ctype.h>
 #import <string.h>
 #import "engine.h"
+#import "komodo.h"
 
 // palette: charcoal panel, chess.com-style green accent
 #define CH_ACCENT      [UIColor colorWithRed:0.51 green:0.71 blue:0.30 alpha:1.0]
@@ -29,13 +30,7 @@
 #define PREF_EVALLBL @"ChessAssist_EvalLabels"
 #define PREF_EVALBAR @"ChessAssist_EvalBar"
 #define PREF_DEPTH  @"ChessAssist_Depth"
-#define PREF_AUTORECAP @"ChessAssist_AutoRecapture"
-#define PREF_FLAGMODE  @"ChessAssist_FlagMode"
-#define PREF_AUTOPLAY @"ChessAssist_AutoPlay"
-#define PREF_APDELAY  @"ChessAssist_AutoPlayDelay"
-#define PREF_APJITEN  @"ChessAssist_AutoPlayJitterEnabled"
-#define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
-#define PREF_OPENAUTO @"ChessAssist_OpeningAuto"
+#define PREF_KOMODO @"ChessAssist_UseKomodo"
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
 static NSString *gPendingFen = nil;
@@ -54,10 +49,6 @@ static CGFloat   gArrowThick = 1.0;
 static BOOL      gArrowEvalColor = YES;
 static BOOL      gTrackQuality = YES;
 static NSString *gQualFen = nil;
-static double    gQualWhiteEval = 0;
-static BOOL      gQualHave = NO;
-static BOOL      gQualIsMate = NO;
-static int       gQualMateIn  = 0;   // white-perspective mate count at gQualFen
 static NSString *gLastQualDone = nil;
 static double    gAccSum = 0;
 static int       gAccCount = 0;
@@ -69,21 +60,11 @@ enum { PH_OPENING, PH_MIDDLEGAME, PH_ENDGAME, PH_COUNT };
 static int    gQ[Q_COUNT] = {0};
 static double gPhaseSum[PH_COUNT] = {0};
 static int    gPhaseCnt[PH_COUNT] = {0};
-static double gQual2ndWhite = 0;
-static BOOL   gQualHave2nd = NO;
-static int       gQualCands = 0;         // candidates in the main search (forced detection)
 static NSString *gQualBookMove = nil;    // book move at the graded position, if any
 static BOOL gShowEvalLabels = YES;
 static NSInteger gDepth = 8;                // Zephyr engine depth (1-20)
-static BOOL      gAutoRecap = NO;           // auto recapture with natural timing
-static BOOL      gFlagMode = NO;            // instant play under 10 seconds
-static BOOL gAutoPlay = NO;
-static double gAutoPlayDelay = 0.15;
-static BOOL gAutoPlayJitterEnabled = NO;
-static double gAutoPlayJitterRange = 1.0;
-static NSString *gLastAutoPlayed = nil;
-static NSString *gAnalyzeWaiting = nil; // deferred accuracy eval (runs after the game search)
-static BOOL     gOpeningAuto = YES; // premove-speed Catalan book, both colors
+static BOOL      gUseKomodo = NO;          // Komodo 13.2 subprocess (Positional personality)
+static NSString *gAnalyzeWaiting = nil;    // deferred accuracy eval (runs after the game search)
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -126,22 +107,14 @@ static void savePrefs(void) {
     [d setBool:gTrackQuality forKey:PREF_QUALITY];
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
     [d setInteger:gDepth forKey:PREF_DEPTH];
-    [d setBool:gAutoRecap forKey:PREF_AUTORECAP];
-    [d setBool:gFlagMode forKey:PREF_FLAGMODE];
-    [d setBool:gAutoPlay forKey:PREF_AUTOPLAY];
-    [d setDouble:gAutoPlayDelay forKey:PREF_APDELAY];
+    [d setBool:gUseKomodo forKey:PREF_KOMODO];
     [d setBool:gShowEvalBar forKey:PREF_EVALBAR];
-    [d setBool:gAutoPlayJitterEnabled forKey:PREF_APJITEN];
-    [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
-    [d setBool:gOpeningAuto forKey:PREF_OPENAUTO];
     [d synchronize];
 }
 static void loadPrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     if ([d objectForKey:PREF_ENABLED]) gEnabled = [d boolForKey:PREF_ENABLED];
-    if ([d objectForKey:PREF_OPENAUTO]) gOpeningAuto = [d boolForKey:PREF_OPENAUTO];
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
-    if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
     if ([d objectForKey:PREF_ALPHA])  gArrowAlpha = [d doubleForKey:PREF_ALPHA];
     if ([d objectForKey:PREF_THICK])  gArrowThick = [d doubleForKey:PREF_THICK];
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
@@ -156,22 +129,9 @@ static void loadPrefs(void) {
         gDepth = MAX(1, MIN(20, d));
     }
     if (gDepth < 1) gDepth = 1; if (gDepth > 20) gDepth = 20;
-    if ([d objectForKey:PREF_AUTORECAP]) gAutoRecap = [d boolForKey:PREF_AUTORECAP];
-    if ([d objectForKey:PREF_FLAGMODE]) gFlagMode = [d boolForKey:PREF_FLAGMODE];
-    if ([d objectForKey:PREF_AUTOPLAY]) gAutoPlay = [d boolForKey:PREF_AUTOPLAY];
-    if ([d objectForKey:PREF_APDELAY]) {
-        gAutoPlayDelay = [d doubleForKey:PREF_APDELAY];
-        if (gAutoPlayDelay < 0) gAutoPlayDelay = 0;
-        if (gAutoPlayDelay > 5.0) gAutoPlayDelay = 5.0;
-    }
+    if ([d objectForKey:PREF_KOMODO]) gUseKomodo = [d boolForKey:PREF_KOMODO];
     if ([d objectForKey:PREF_EVALBAR]) gShowEvalBar = [d boolForKey:PREF_EVALBAR];
-    if ([d objectForKey:PREF_APJITEN]) gAutoPlayJitterEnabled = [d boolForKey:PREF_APJITEN];
-    if ([d objectForKey:PREF_APJITRNG]) {
-        gAutoPlayJitterRange = [d doubleForKey:PREF_APJITRNG];
-        if (gAutoPlayJitterRange < 0) gAutoPlayJitterRange = 0;
-        if (gAutoPlayJitterRange > 2.0) gAutoPlayJitterRange = 2.0;
-    }
-    if (gArrowCount < 1) gArrowCount = 1; if (gArrowCount > 3) gArrowCount = 3;
+    gArrowCount = 1;
 }
 
 static double evalToWinPct(double pawns, BOOL isMate, int mateIn) {
@@ -286,98 +246,113 @@ static void resetAccuracy(void) {
     gAccSum = 0; gAccCount = 0; gLastMoveQuality = nil;
     for (int i = 0; i < Q_COUNT; i++) gQ[i] = 0;
     for (int p = 0; p < PH_COUNT; p++) { gPhaseSum[p] = 0; gPhaseCnt[p] = 0; }
-    gQualHave = NO; gQualHave2nd = NO; gLastQualDone = nil;
-    gQualIsMate = NO; gQualMateIn = 0; gQualCands = 0; gQualBookMove = nil;
+    gLastQualDone = nil;
+    gQualBookMove = nil;
     gAnalyzeWaiting = nil;
 }
 
 static NSString *bookNextMove(NSString *fen);   // fwd (defined in the book section)
+static BOOL beforeBookCheck(NSString *beforeFen, NSString *bookMove, NSString *played) {
+    return (bookMove.length >= 4 && played.length >= 4 && [played isEqualToString:bookMove]);
+}
+// Runs after the game search completes — keeps autoplay latency untouched.
 static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
                          BOOL isMate, int mateIn,
                          double secondWhite, BOOL have2nd, int candCount) {
+    // Remember the position the user is about to move from (for grading) and
+    // whether it was still on the Catalan book ("Book" grade).
     gQualFen = [fen copy];
-    gQualWhiteEval = whiteEval;
-    gQualHave = valid;
-    gQualIsMate = isMate;
-    gQualMateIn = mateIn;
-    gQual2ndWhite = secondWhite;
-    gQualHave2nd = have2nd;
-    gQualCands = candCount;
-    // remember whether this position was still on the opening book — the
-    // move played from here gets tagged "Book" in the review
-    gQualBookMove = (gOpeningAuto && gMyColor >= 0) ? bookNextMove(fen) : nil;
+    gQualBookMove = (gMyColor >= 0) ? bookNextMove(fen) : nil;
 }
 
 static void analyzeUserMove(NSString *oppFen) {
     if (!gTrackQuality || !oppFen.length) return;
     if ([oppFen isEqualToString:gLastQualDone]) return;
     gLastQualDone = [oppFen copy];
-    if (!gQualHave) return;
-    if ([oppFen isEqualToString:gQualFen]) return;
+    if (!gQualFen.length || [oppFen isEqualToString:gQualFen]) return;
     if (gMyColor < 0) return;
 
-    // Defer the actual eval search until the current game search finishes:
+    // Defer the actual eval searches until the current game search finishes:
     // accuracy grading must never sit ahead of the move we are about to play.
     gAnalyzeWaiting = [oppFen copy];
 }
 
-// Runs after the game search completes — keeps autoplay latency untouched.
+// Runs after the game search completes. Grades the user's last move with TWO
+// full-strength searches (position before the move at multipv 8, position
+// after at multipv 1) — using the same engine/depth for both sides of the
+// comparison, which is what makes the accuracy number trustworthy.
 static void runDeferredAccuracy(void) {
-    if (!gTrackQuality || !gAnalyzeWaiting.length) return;
-    NSString *oppFen = gAnalyzeWaiting;
+    if (!gTrackQuality || !gAnalyzeWaiting.length || !gQualFen.length) return;
+    NSString *afterFen = gAnalyzeWaiting;
     gAnalyzeWaiting = nil;
-
-    double beforeWhite = gQualWhiteEval;
-    double secondWhite = gQual2ndWhite;
-    BOOL   have2nd     = gQualHave2nd;
-    BOOL   beforeIsMate = gQualIsMate;
-    int    beforeMateIn = gQualMateIn;   // white-perspective (+ = white mates)
-    int    beforeCands  = gQualCands;    // 1 candidate ≈ only legal move
-    BOOL   beforeBook   = (gQualBookMove.length >= 4);
     NSString *beforeFen = [gQualFen copy];
-    int    userColor   = gMyColor;
-    BOOL   stmWhite    = ([oppFen rangeOfString:@" w "].location != NSNotFound);
-    NSInteger depth    = MAX(14, gDepth); // stable evals matter more than speed here
+    NSString *bookMove = gQualBookMove;      // book move at the before-position, or nil
+    int userColor = gMyColor;
 
-    EngineGo([oppFen UTF8String], (int)depth, 3500, 1,
-             ^(const EngineLine *lines, int count) {
-        BOOL hs    = count > 0 && lines[0].hasScore;
-        BOOL afterIsMate = count > 0 ? lines[0].isMate : NO;
-        int  sc    = count > 0 ? lines[0].score : 0;
-        if (!hs) return;
-        // raw score is side-to-move POV; convert to white-perspective
-        double afterWhite = (sc / 100.0) * (stmWhite ? 1 : -1);
-        int afterMateWhite = stmWhite ? sc : -sc;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            double beforeUs = (userColor == 1) ? -beforeWhite : beforeWhite;
-            double afterUs  = (userColor == 1) ? -afterWhite  : afterWhite;
-            double secondUs = (userColor == 1) ? -secondWhite : secondWhite;
-            BOOL afterMateUs  = afterIsMate  && ((userColor == 1) ? (afterMateWhite < 0) : (afterMateWhite > 0));
-            BOOL beforeMateUs = beforeIsMate && ((userColor == 1) ? (beforeMateIn < 0) : (beforeMateIn > 0));
+    NSInteger depth = MAX(14, gDepth);
 
-            // mate counts as 100% / 0% win chance for grading — so moves into
-            // or out of mate get correct marks instead of being skipped
-            double winBefore = beforeMateUs ? 100.0 : (beforeIsMate ? 0.0 : evalToWinPct(beforeUs, NO, 0));
-            double winAfter  = afterMateUs  ? 100.0 : (afterIsMate  ? 0.0 : evalToWinPct(afterUs,  NO, 0));
-            double winLoss   = winBefore - winAfter;
-            if (winLoss < 0) winLoss = 0;
+    EngineGo([beforeFen UTF8String], (int)depth, 3500, 8,
+             ^(const EngineLine *bl, int bc) {
+        BOOL bStmWhite = ([beforeFen rangeOfString:@" w "].location != NSNotFound);
+        BOOL bHave = bc > 0 && bl[0].hasScore;
+        if (!bHave) return;                          // before-eval failed — skip
+        BOOL bMate = bl[0].isMate;
+        int bMateWhite = bStmWhite ? bl[0].score : -bl[0].score;
+        double bestWhite = bMate ? 0 : (bl[0].score / 100.0) * (bStmWhite ? 1 : -1);
+        double secondWhite = 0; BOOL have2nd = NO;
+        if (bc >= 2 && bl[1].hasScore && !bl[1].isMate) {
+            double cp = bl[1].score / 100.0;
+            secondWhite = bStmWhite ? cp : -cp;
+            have2nd = YES;
+        }
+        BOOL beforeMateUs = bMate && ((userColor == 1) ? (bMateWhite < 0) : (bMateWhite > 0));
 
-            BOOL playedBest = winLoss <= 0.5;
-            BOOL onlyGood   = have2nd && !beforeIsMate && (beforeUs - secondUs) >= 1.5;
+        EngineGo([afterFen UTF8String], (int)depth, 3500, 1,
+                 ^(const EngineLine *al, int ac) {
+            BOOL aStmWhite = ([afterFen rangeOfString:@" w "].location != NSNotFound);
+            BOOL aHave = ac > 0 && al[0].hasScore;
+            if (!aHave) return;
+            BOOL aMate = al[0].isMate;
+            int aMateWhite = aStmWhite ? al[0].score : -al[0].score;
+            double afterWhite = aMate ? 0 : (al[0].score / 100.0) * (aStmWhite ? 1 : -1);
+            BOOL afterMateUs = aMate && ((userColor == 1) ? (aMateWhite < 0) : (aMateWhite > 0));
 
-            int dBefore = fenMaterial(beforeFen, userColor) - fenMaterial(beforeFen, 1 - userColor);
-            int dAfter  = fenMaterial(oppFen,    userColor) - fenMaterial(oppFen,    1 - userColor);
-            BOOL sacrificed = (dAfter <= -2) && (dAfter < dBefore);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                double beforeUs = (userColor == 1) ? -bestWhite : bestWhite;
+                double afterUs  = (userColor == 1) ? -afterWhite : afterWhite;
+                double secondUs = (userColor == 1) ? -secondWhite : secondWhite;
 
-            int cat = classifyMove(winLoss, playedBest, onlyGood, sacrificed,
-                                   beforeBook, beforeCands == 1, winBefore);
-            gQ[cat]++;
-            double acc = moveAccuracy(winBefore, winAfter);
-            gAccSum += acc; gAccCount++;
-            int ph = gamePhaseForFen(oppFen);
-            gPhaseSum[ph] += acc; gPhaseCnt[ph]++;
-            gLastMoveQuality = [NSString stringWithFormat:@"%@ (-%.1f%%)", qName(cat), winLoss];
-            showQualityToast([NSString stringWithFormat:@"%@ %@", qSymbol(cat), qName(cat)], qColor(cat));
+                // mate counts as 100% / 0% win chance for grading
+                double winBefore = beforeMateUs ? 100.0 : (bMate ? 0.0 : evalToWinPct(beforeUs, NO, 0));
+                double winAfter  = afterMateUs  ? 100.0 : (aMate ? 0.0 : evalToWinPct(afterUs,  NO, 0));
+                double winLoss   = winBefore - winAfter;
+                if (winLoss < 0) winLoss = 0;
+
+                // what move did the user actually play? diff the two boards
+                NSString *played = inferPlayedMove(beforeFen, afterFen);
+                BOOL playedBook = beforeBookCheck(beforeFen, bookMove, played);
+
+                BOOL playedBest = winLoss <= 0.5;
+                BOOL onlyGood   = have2nd && !bMate && (beforeUs - secondUs) >= 1.5;
+
+                int dBefore = fenMaterial(beforeFen, userColor) - fenMaterial(beforeFen, 1 - userColor);
+                int dAfter  = fenMaterial(afterFen,  userColor) - fenMaterial(afterFen,  1 - userColor);
+                BOOL sacrificed = (dAfter <= -2) && (dAfter < dBefore);
+
+                // only legal move on the board = forced
+                char legalBuf[256 * 6];
+                BOOL forcedOnly = (StockfishLegalMoves([beforeFen UTF8String], legalBuf, 256) == 1);
+
+                int cat = classifyMove(winLoss, playedBest, onlyGood, sacrificed,
+                                       playedBook, forcedOnly, winBefore);
+                gQ[cat]++;
+                double acc = moveAccuracy(winBefore, winAfter);
+                gAccSum += acc; gAccCount++;
+                int ph = gamePhaseForFen(afterFen);
+                gPhaseSum[ph] += acc; gPhaseCnt[ph]++;
+                gLastMoveQuality = [NSString stringWithFormat:@"%@ (-%.1f%%)", qName(cat), winLoss];
+                showQualityToast([NSString stringWithFormat:@"%@ %@", qSymbol(cat), qName(cat)], qColor(cat));
+            });
         });
     });
 }
@@ -1037,17 +1012,6 @@ static void showSettingsMenu(void) {
             reopenSettings();
         }]];
 
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"➹ Arrows: %ld", (long)gArrowCount]
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            gArrowCount = (gArrowCount % 3) + 1;
-            savePrefs();
-            gLastFen = nil;
-            dbg([NSString stringWithFormat:@"Arrows: %ld", (long)gArrowCount]);
-            reopenSettings();
-        }]];
-
     [ac addAction:[UIAlertAction actionWithTitle:@"🎨 Arrow Style"
         style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *_) {
@@ -1107,7 +1071,6 @@ static void showSettingsMenu(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ showAC(ac); });
 }
 #endif
-
 
 @interface CHPad : UILabel @end
 @implementation CHPad
@@ -1206,8 +1169,6 @@ static NSString *engineName(void) {
     UIScrollView *_scroll;
     UILabel     *_eloValue;
     UILabel     *_eloTier;
-    UILabel     *_apDelayValue;
-    UILabel     *_apJitterValue;
     UILabel     *_opValue;
 }
 @end
@@ -1568,9 +1529,6 @@ static NSString *engineName(void) {
         UISegmentedControl *evalSeg = [[UISegmentedControl alloc] initWithItems:@[@"Centipawn", @"Win %"]];
         evalSeg.selectedSegmentIndex = gShowWinPct ? 1 : 0; [self styleSeg:evalSeg];
         [evalSeg addTarget:self action:@selector(evalSeg:) forControlEvents:UIControlEventValueChanged];
-        UISegmentedControl *arrSeg = [[UISegmentedControl alloc] initWithItems:@[@"1", @"2", @"3"]];
-        arrSeg.selectedSegmentIndex = MIN(2, MAX(0, (int)gArrowCount - 1)); [self styleSeg:arrSeg];
-        [arrSeg addTarget:self action:@selector(arrSeg:) forControlEvents:UIControlEventValueChanged];
         UISegmentedControl *thickSeg = [[UISegmentedControl alloc] initWithItems:@[@"Thin", @"Med", @"Thick"]];
         thickSeg.selectedSegmentIndex = gArrowThick < 0.85 ? 0 : (gArrowThick > 1.2 ? 2 : 1); [self styleSeg:thickSeg];
         [thickSeg addTarget:self action:@selector(thickSeg:) forControlEvents:UIControlEventValueChanged];
@@ -1584,7 +1542,6 @@ static NSString *engineName(void) {
 
         UIStackView *grp = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self rowTitle:@"Evaluation" control:evalSeg], [self sep],
-            [self rowTitle:@"Arrows" control:arrSeg], [self sep],
             [self rowTitle:@"Thickness" control:thickSeg], [self sep],
             [self rowTitle:@"Eval Bar" control:[self switchOn:gShowEvalBar sel:@selector(swEvalBar:)]], [self sep],
             [self rowTitle:@"Opacity" control:_opValue],
@@ -1605,43 +1562,15 @@ static NSString *engineName(void) {
         sw.axis = UILayoutConstraintAxisVertical; sw.spacing = 14;
         [_stack addArrangedSubview:[self group:sw]];
 
-        // ---- AUTO PLAY ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Auto Play"]];
-
-        _apDelayValue = [self lbl:[NSString stringWithFormat:@"%.1fs", gAutoPlayDelay]
-                             size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_apDelayValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *apDelay = [[UISlider alloc] init];
-        apDelay.minimumValue = 0.0; apDelay.maximumValue = 5.0;
-        apDelay.value = gAutoPlayDelay; apDelay.minimumTrackTintColor = CH_ACCENT;
-        [apDelay addTarget:self action:@selector(apDelaySlide:) forControlEvents:UIControlEventValueChanged];
-        [apDelay addTarget:self action:@selector(apDelayDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
-        _apJitterValue = [self lbl:[NSString stringWithFormat:@"±%.1fs", gAutoPlayJitterRange]
-                              size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_apJitterValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *apJitter = [[UISlider alloc] init];
-        apJitter.minimumValue = 0.0; apJitter.maximumValue = 2.0;
-        apJitter.value = gAutoPlayJitterRange; apJitter.minimumTrackTintColor = CH_ACCENT;
-        [apJitter addTarget:self action:@selector(apJitterSlide:) forControlEvents:UIControlEventValueChanged];
-        [apJitter addTarget:self action:@selector(apJitterDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
-        UIStackView *apCol = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self rowTitle:@"Auto Play" control:[self switchOn:gAutoPlay sel:@selector(swAutoPlay:)]],
-            [self sep],
-            [self rowTitle:@"Auto Recapture" control:[self switchOn:gAutoRecap sel:@selector(swAutoRecap:)]],
-            [self rowTitle:@"Flag Mode" control:[self switchOn:gFlagMode sel:@selector(swFlagMode:)]],
-            [self rowTitle:@"Opening Auto" control:[self switchOn:gOpeningAuto sel:@selector(swOpeningAuto:)]],
-            [self sep],
-            [self rowTitle:@"Move Delay" control:_apDelayValue],
-            [self sliderRow:apDelay],
-            [self sep],
-            [self rowTitle:@"Jitter" control:[self switchOn:gAutoPlayJitterEnabled sel:@selector(swAutoJitter:)]],
-            [self rowTitle:@"Jitter Range" control:_apJitterValue],
-            [self sliderRow:apJitter],
-            [self lbl:@"Opening Auto: plays the Catalan at premove speed (~0.1s) — as White and as Black (solid Be7/Slav defenses vs d4, Caro-Kann/Berlin vs e4). The moment the opponent leaves book, the engine takes over." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
-        apCol.axis = UILayoutConstraintAxisVertical; apCol.spacing = 12;
-        [_stack addArrangedSubview:[self group:apCol]];
+        // ---- ENGINE SOURCE (Komodo optional) ----
+        UISwitch *komSwitch = [self switchOn:gUseKomodo sel:@selector(swKomodo:)];
+        UIStackView *komRow = [[UIStackView alloc] initWithArrangedSubviews:@[
+            [self rowTitle:@"Use Komodo · Positional" control:komSwitch]]];
+        komRow.axis = UILayoutConstraintAxisVertical; komRow.spacing = 6;
+        [_stack addArrangedSubview:[self group:@[
+            komRow,
+            [self lbl:@"Komodo runs as its own engine process (put the Komodo/Dragon binary at /var/jb/Library/Application Support/Chess/komodo or in the app's files). Personality is locked to Positional. Falls back to Zephyr if the binary is missing."
+                      size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]]];
 
         // ---- CONTROLS ----
         [_stack addArrangedSubview:[self sectionLabel:@"Controls"]];
@@ -1685,7 +1614,7 @@ static NSString *engineName(void) {
 }
 - (void)depthDone:(UISlider *)s {
     NSInteger d = (NSInteger)lround(s.value);
-    if (d < 4) d = 4; if (d > 20) d = 20;
+    if (d < 1) d = 1; if (d > 20) d = 20;
     gDepth = d;
     savePrefs(); gLastFen = nil;
     dbg([NSString stringWithFormat:@"depth set to %ld (~%ld CCRL)", (long)gDepth, (long)ccrlForDepth(gDepth)]);
@@ -1698,7 +1627,6 @@ static NSString *engineName(void) {
     }
 }
 - (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); }
-- (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); gLastFen = nil; }
 - (void)thickSeg:(UISegmentedControl *)s {
     gArrowThick = s.selectedSegmentIndex == 0 ? 0.7 : (s.selectedSegmentIndex == 2 ? 1.4 : 1.0);
     savePrefs(); redrawArrows();
@@ -1714,50 +1642,12 @@ static NSString *engineName(void) {
 }
 - (void)swAnalysis:(UISwitch *)s { gTrackQuality = s.on; savePrefs(); if (!s.on) resetAccuracy(); [self populate]; }
 - (void)swLabels:(UISwitch *)s { gShowEvalLabels = s.on; savePrefs(); redrawArrows(); }
-- (void)swColor:(UISwitch *)s { gArrowEvalColor = s.on; savePrefs(); redrawArrows(); }
-- (void)swAutoPlay:(UISwitch *)s {
-    gAutoPlay = s.on; savePrefs();
-    dbg([NSString stringWithFormat:@"Auto play: %@", gAutoPlay ? @"ON" : @"OFF"]);
-    if (!gAutoPlay) gLastAutoPlayed = nil;
-}
-- (void)swAutoJitter:(UISwitch *)s {
-    gAutoPlayJitterEnabled = s.on;
-    savePrefs();
-}
-- (void)swAutoRecap:(UISwitch *)s {
-    gAutoRecap = s.on;
-    savePrefs();
-    dbg([NSString stringWithFormat:@"auto recapture: %@", gAutoRecap ? @"ON" : @"OFF"]);
-}
-- (void)swFlagMode:(UISwitch *)s {
-    gFlagMode = s.on;
-    savePrefs();
-    dbg([NSString stringWithFormat:@"flag mode: %@", gFlagMode ? @"ON (premove under 10s)" : @"OFF"]);
-}
-- (void)swOpeningAuto:(UISwitch *)s {
-    gOpeningAuto = s.on;
-    savePrefs();
-    gLastAutoPlayed = nil;
-    dbg([NSString stringWithFormat:@"opening auto: %@", gOpeningAuto ? @"ON (Catalan, both colors)" : @"OFF"]);
-}
-- (void)apDelaySlide:(UISlider *)s {
-    double v = round(s.value * 10.0) / 10.0; s.value = v;
-    _apDelayValue.text = [NSString stringWithFormat:@"%.1fs", v];
-}
-- (void)apDelayDone:(UISlider *)s {
-    gAutoPlayDelay = round(s.value * 10.0) / 10.0;
-    savePrefs();
-    dbg([NSString stringWithFormat:@"Auto play delay: %.1fs", gAutoPlayDelay]);
-}
-- (void)apJitterSlide:(UISlider *)s {
-    double v = round(s.value * 10.0) / 10.0; s.value = v;
-    _apJitterValue.text = [NSString stringWithFormat:@"±%.1fs", v];
-}
-- (void)apJitterDone:(UISlider *)s {
-    gAutoPlayJitterRange = round(s.value * 10.0) / 10.0;
-    if (gAutoPlayJitterRange < 0) gAutoPlayJitterRange = 0;
-    if (gAutoPlayJitterRange > 2.0) gAutoPlayJitterRange = 2.0;
-    savePrefs();
+- (void)swKomodo:(UISwitch *)s {
+    gUseKomodo = s.on;
+    savePrefs(); gLastFen = nil;
+    if (gUseKomodo) KomodoStart();
+    dbg([NSString stringWithFormat:@"engine: %@", gUseKomodo ? @"Komodo (Positional)" : @"Zephyr (Stockfish 19)"]);
+    [self populate];
 }
 - (void)pgnTap {
     NSString *pgn = buildPGN();
@@ -1779,19 +1669,12 @@ static NSString *engineName(void) {
     dbg([NSString stringWithFormat:@"copied FEN: %@", fen]);
 }
 - (void)preferredTap {
-    gArrowCount   = 3;
     gArrowAlpha   = 0.3;
     gShowWinPct   = YES;
     gArrowThick   = 0.7;
     gDepth        = 8;            // ~2300 CCRL, humanized
-    gAutoPlay     = NO;
-    gAutoPlayJitterEnabled = NO;
-    gAutoPlayJitterRange = 1.0;
-    gAutoRecap    = YES;
-    gFlagMode     = YES;
-    gOpeningAuto  = YES;
+    gUseKomodo    = NO;
     gLastFen      = nil;
-    gLastAutoPlayed = nil;
     savePrefs();
     resetAccuracy();
     dbg(@"preset: preferred (ban-safe) applied");
@@ -2004,7 +1887,6 @@ static int fenSideToMove(NSString *fen) {
     return -1;
 }
 
-
 static NSMutableArray *gFakeTouches = nil;
 
 static NSMutableSet *sDumpedClasses = nil;
@@ -2115,267 +1997,10 @@ static void chFakeTouchFire(CGPoint ptInWin, UIWindow *win, UITouchPhase phase) 
     }
 }
 
-static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredBoard) {
-    if (!gEnabled || !gAutoPlay) return NO;
-    if (![fenSnap isEqualToString:gLastFen]) return NO;
-
-    UIView *board = preferredBoard;
-    if (!board || !board.window || !isBoardOnScreen(board)) {
-        board = gDrawBoard ?: gBoardView ?: gBotBoard;
-    }
-    if (!board || !board.window || !isBoardOnScreen(board)) { dbg(@"autoplay: no board"); return NO; }
-
-    int fromSq = 0, toSq = 0;
-    if (!parseMoveUCI(uci, &fromSq, &toSq)) { dbg(@"autoplay: bad move"); return NO; }
-
-    BOOL flipped = detectBoardFlipped(board);
-    UIWindow *win = board.window;
-
-    CGPoint fromLocal = squareToPoint(fromSq, board.bounds, flipped);
-    CGPoint toLocal   = squareToPoint(toSq,   board.bounds, flipped);
-
-    BOOL promo = uci.length > 4;
-    int qSq = -1;
-    if (promo) {
-        int mover = fenSideToMove(fenSnap);
-        if (mover < 0) mover = gSide;
-        qSq = (mover == 1) ? toSq + 8 : toSq - 8;
-        if (qSq < 0 || qSq > 63) qSq = toSq;
-    }
-
-    dbg([NSString stringWithFormat:@"autoplay: %@", uci]);
-    showQualityToast(@"Auto Play", CH_ACCENT);
-
-    // recompute screen coordinates at fire time: the board can scroll or
-    // relayout between now and the tap, and stale rects tap the wrong square.
-    // The move itself is sent as a real DRAG (began -> moved steps -> ended):
-    // the board only completes a move for a drag gesture — tap-tap just
-    // selects the piece and never moves it.
-    __weak UIView *weakBoard = board;
-    __weak UIWindow *weakWin = win;
-    void (^fireAt)(CGPoint, CGPoint) = ^(CGPoint from, CGPoint to) {
-        UIView *b = weakBoard;
-        UIWindow *w = weakWin ?: b.window;
-        if (!b || !w) return;
-        CGRect wr = [b convertRect:b.bounds toView:nil];
-        CGPoint a = CGPointMake(wr.origin.x + from.x, wr.origin.y + from.y);
-        CGPoint z = CGPointMake(wr.origin.x + to.x,   wr.origin.y + to.y);
-        chFakeTouchFire(a, w, UITouchPhaseBegan);
-        const int steps = 6;
-        for (int i = 1; i <= steps; i++) {
-            CGFloat t = (CGFloat)i / steps;
-            CGPoint p = CGPointMake(a.x + (z.x - a.x) * t, a.y + (z.y - a.y) * t);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.018 * i * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                chFakeTouchFire(p, w, UITouchPhaseMoved);
-            });
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            chFakeTouchFire(z, w, UITouchPhaseEnded);
-        });
-    };
-
-    fireAt(fromLocal, toLocal);
-    if (promo) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            CGPoint qLocal = squareToPoint(qSq, board.bounds, flipped);
-            fireAt(qLocal, qLocal);
-        });
-    }
-    return YES;
-}
-
-#pragma mark - Clock reader (auto play bot)
-
-// "5:23" / "1:02:11" / "0:09.3" / "37" -> seconds, or -1 if not a clock
-static double clockTextToSeconds(NSString *txt) {
-    if (!txt) return -1;
-    NSString *t = [txt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (t.length < 1 || t.length > 9) return -1;
-    NSRegularExpression *re = [NSRegularExpression
-        regularExpressionWithPattern:@"^(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\.\\d)?$"
-        options:0 error:nil];
-    NSTextCheckingResult *m = [re firstMatchInString:t options:0 range:NSMakeRange(0, t.length)];
-    if (m) {
-        long a = (long)[t substringWithRange:[m rangeAtIndex:1]].integerValue;
-        long b = (long)[t substringWithRange:[m rangeAtIndex:2]].integerValue;
-        long c = ([m rangeAtIndex:3].location == NSNotFound)
-            ? -1 : (long)[t substringWithRange:[m rangeAtIndex:3]].integerValue;
-        return (c >= 0) ? (a * 3600.0 + b * 60.0 + c) : (a * 60.0 + b);
-    }
-    NSRegularExpression *re2 = [NSRegularExpression
-        regularExpressionWithPattern:@"^\\d{1,2}$" options:0 error:nil];
-    if ([re2 firstMatchInString:t options:0 range:NSMakeRange(0, t.length)]) return t.doubleValue;
-    return -1;
-}
-
-// Scan the view hierarchy around the board for two clock labels.
-// Chess.com puts the player's own clock at the bottom, opponent at the top.
-static void readClocks(UIView *board, double *outMine, double *outOpp) {
-    if (outMine) *outMine = -1;
-    if (outOpp)  *outOpp  = -1;
-    if (!board || !board.window) return;
-
-    NSMutableArray *stack = [NSMutableArray arrayWithObject:board.window];
-    double topSecs = -1, botSecs = -1;
-    double topDist = 1e9, botDist = 1e9;
-    CGFloat boardH = board.bounds.size.height;
-    if (boardH < 8) return;
-
-    int guard = 0;
-    while (stack.count && guard++ < 600) {
-        UIView *v = stack.lastObject;
-        [stack removeLastObject];
-        if (!v) continue;
-        for (UIView *s in v.subviews) {
-            if ([s isKindOfClass:[UILabel class]]) {
-                UILabel *l = (UILabel *)s;
-                double secs = clockTextToSeconds(l.text);
-                if (secs < 0 || secs > 7200) continue;
-                CGPoint c = [l convertPoint:CGPointMake(CGRectGetMidX(l.bounds), CGRectGetMidY(l.bounds))
-                                     toView:board];
-                if (c.y < -8) {                       // above the board
-                    double d = -c.y;
-                    if (d < topDist) { topDist = d; topSecs = secs; }
-                } else if (c.y > boardH + 8) {        // below the board
-                    double d = c.y - boardH;
-                    if (d < botDist) { botDist = d; botSecs = secs; }
-                }
-            }
-            if (s.subviews.count) [stack addObject:s];
-        }
-    }
-    if (outMine) *outMine = botSecs;  // own clock is at the bottom of the screen
-    if (outOpp)  *outOpp  = topSecs;
-}
-
-#pragma mark - Auto recapture
-
-static NSArray *gSearchMoves = nil;   // candidate moves from the latest search
-static NSString *gFenPrev = nil;      // position at our previous turn
-
-static int pieceValue(char p) {
-    switch (p) {
-        case 'P': case 'p': return 1;
-        case 'N': case 'n': case 'B': case 'b': return 3;
-        case 'R': case 'r': return 5;
-        case 'Q': case 'q': return 9;
-    }
-    return 0;
-}
-
-// If the opponent just captured one of our pieces worth 3+ on square X and
-// one of our candidate moves captures back on X, return that move.
-static NSString *findRecapture(NSString *curFen) {
-    if (!gUciSeq.length || !gFenPrev.length) return nil;
-    NSArray *seq = [gUciSeq componentsSeparatedByString:@" "];
-    if (seq.count < 2) return nil;
-    NSString *ourMove  = seq[seq.count - 2];
-    NSString *oppMove  = seq[seq.count - 1];
-    if (oppMove.length < 4 || ourMove.length < 4) return nil;
-
-    // board as it stood after OUR previous move (so the opponent's capture
-    // target holds the piece they just took)
-    char bd[64];
-    memset(bd, 0, sizeof(bd));
-    NSString *pl = [[gFenPrev componentsSeparatedByString:@" "] firstObject];
-    int rank = 7, file = 0;
-    for (NSUInteger i = 0; i < pl.length; i++) {
-        unichar ch = [pl characterAtIndex:i];
-        if (ch == '/') { rank--; file = 0; continue; }
-        if (ch >= '1' && ch <= '8') { file += ch - '0'; continue; }
-        bd[rank * 8 + file] = (char)ch;
-        file++;
-    }
-    // apply our own previous move
-    int of = ([ourMove characterAtIndex:0] - 'a') + ([ourMove characterAtIndex:1] - '1') * 8;
-    int ot = ([ourMove characterAtIndex:2] - 'a') + ([ourMove characterAtIndex:3] - '1') * 8;
-    char moved = bd[of];
-    if (!moved) return nil;
-    char captured = bd[ot];
-    bd[of] = 0;
-    if (ourMove.length > 4) {                        // promotion keeps mover's color
-        char promo = (char)toupper([ourMove characterAtIndex:4]);
-        moved = isupper((char)moved) ? promo : (char)tolower(promo);
-    }
-    bd[ot] = moved;
-    // en-passant capture: the taken pawn is beside the destination, not on it
-    if ((moved == 'P' || moved == 'p') && !captured &&
-        (of % 8) != (ot % 8)) {
-        int capSq = (of / 8) * 8 + (ot % 8);
-        if (capSq >= 0 && capSq < 64) bd[capSq] = 0;
-    }
-
-    int oppTo = ([oppMove characterAtIndex:2] - 'a') + ([oppMove characterAtIndex:3] - '1') * 8;
-    char taken = bd[oppTo];
-    if (!taken || pieceValue(taken) < 3) return nil;   // simple: minor+ takes only
-
-    BOOL weWhite = [curFen containsString:@" w "];
-    BOOL takenIsOurs = weWhite ? isupper(taken) : islower(taken);
-    if (!takenIsOurs) return nil;
-
-    for (NSString *mv in gSearchMoves) {
-        if (mv.length >= 4 &&
-            [mv characterAtIndex:2] == [oppMove characterAtIndex:2] &&
-            [mv characterAtIndex:3] == [oppMove characterAtIndex:3]) return mv;
-    }
-    return nil;
-}
-
-// Shared play-and-retry used by autoplay and the opening book. Retries keep
-// going while the position is still valid so a slow UI can never strand the
-// autoplay — it retries for up to ~20s instead of silently giving up.
-// One attempt step, chained via a plain C function — no recursive blocks
-// (calling a __weak block captured as nil = crash = app closes).
-static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries);
-
-static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries) {
-    if (!gAutoPlay || !gEnabled) return;
-    if (![fen isEqualToString:gLastFen]) return;                    // game moved on
-    if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return;     // not our turn
-
-    BOOL tapsAlreadySent = [gLastAutoPlayed isEqualToString:fen];
-    if (!tapsAlreadySent) {
-        BOOL ok = playMoveOnBoard(mv, fen, board);
-        if (!ok) {
-            if (tries < 100) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.17 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{ chPlayStep(mv, fen, board, tries + 1); });
-            } else {
-                dbg([NSString stringWithFormat:@"autoplay: failed to play %@", mv]);
-            }
-            return;
-        }
-        gLastAutoPlayed = [fen copy];
-    }
-
-    // verify the move actually landed: if the game hasn't advanced after 1.2s
-    // and it's still our turn, the synthetic drag didn't take — replay it
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (!gAutoPlay || !gEnabled) return;
-        if (![fen isEqualToString:gLastFen]) return;                  // advanced — done
-        if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return;   // move registered
-        if (![gLastAutoPlayed isEqualToString:fen]) return;           // another attempt owns it
-        if (tries >= 14) {
-            dbg([NSString stringWithFormat:@"autoplay: %@ never landed, giving up", mv]);
-            return;
-        }
-        gLastAutoPlayed = nil;
-        dbg([NSString stringWithFormat:@"autoplay: %@ didn't land, replaying (try %d)", mv, tries]);
-        chPlayStep(mv, fen, board, tries + 1);
-    });
-}
-
-static void playMoveAttempt(NSString *mv, NSString *fen, UIView *board, double delay) {
-    if (delay < 0.0) delay = 0.0;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ chPlayStep(mv, fen, board, 0); });
-}
-
-#pragma mark - Opening autopilot (book)
-
+// ---------------------------------------------------------------------------
+// Catalan book — kept ONLY for move grading ("Book" category). Nothing here
+// plays moves; the assistant is arrows-only.
+// ---------------------------------------------------------------------------
 // White repertoire lines, alternating white/black uci from move 1. When the
 // opponent steps off the line, the engine takes over.
 // The ONE repertoire: the Catalan, for both colors, always. As White: the
@@ -2428,7 +2053,6 @@ static NSArray<NSArray<NSString *> *> *bookLinesFor(NSString *vsFirst) {
 // odd ones; the black book picks its defense from the opponent's first move.
 static NSString *bookNextMove(NSString *fen) {
     if (gMyColor != 0 && gMyColor != 1) return nil;
-    if (!gOpeningAuto) return nil;
     NSArray *seq = gUciSeq.length ? [gUciSeq componentsSeparatedByString:@" "] : @[];
     NSString *vsFirst = seq.count ? seq[0] : nil;
     NSArray *lines = bookLinesFor(vsFirst);
@@ -2448,84 +2072,73 @@ static NSString *bookNextMove(NSString *fen) {
     return nil;
 }
 
-// Called from fetchMove instead of the engine when book covers the position.
-static BOOL tryOpeningBook(NSString *fen, UIView *drawBoard) {
-    if (!gOpeningAuto || !gAutoPlay || !gEnabled) return NO;
-    if (gPuzzleCtx) return NO;
-    if (gMyColor < 0) return NO;
-    if (!fen.length || ![fen isEqualToString:gLastFen]) return NO;
-    if ([fen isEqualToString:gLastAutoPlayed]) return NO;
-    int snapSide = fenSideToMove(fen);
-    if (snapSide < 0 || snapSide != gMyColor) return NO;
-
-    NSString *mv = bookNextMove(fen);
-    if (!mv) return NO;                          // off-book or book finished
-    dbg([NSString stringWithFormat:@"opening auto (Catalan): %@", mv]);
-
-    // book moves aren't graded: mark the graded position so the accuracy
-    // pipeline doesn't pair the next move with a stale before-eval
-    gQualFen = [fen copy];
-    gQualBookMove = [mv copy];
-    gQualHave = NO;
-
-    double delay = 0.08 + (arc4random_uniform(1000) / 1000.0) * 0.08; // ~0.1s
-    playMoveAttempt(mv, fen, drawBoard, delay);
-    gFetching = NO;
-    return YES;                                  // handled — no engine needed
+// Reconstruct the uci move the user played by diffing the board before and
+// after their move (needed because nothing records it when autoplay is off).
+static void fenBoardParse(NSString *fen, char bd[64]) {
+    for (int i = 0; i < 64; i++) bd[i] = 0;
+    if (!fen.length) return;
+    NSString *pl = [[fen componentsSeparatedByString:@" "] firstObject];
+    int rank = 7, file = 0;
+    for (NSUInteger i = 0; i < pl.length; i++) {
+        unichar ch = [pl characterAtIndex:i];
+        if (ch == '/') { rank--; file = 0; continue; }
+        if (ch >= '1' && ch <= '8') { file += ch - '0'; continue; }
+        if (rank >= 0 && rank < 8 && file >= 0 && file < 8) bd[rank * 8 + file] = (char)ch;
+        file++;
+    }
 }
 
-static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap, UIView *preferredBoard) {
-    if (!gAutoPlay || !gEnabled) return;
-    if (gPuzzleCtx) return;
-    if (bestmove.length < 4) return;
-    if (!fenSnap.length || [fenSnap isEqualToString:gLastAutoPlayed]) return;
+static NSString *inferPlayedMove(NSString *beforeFen, NSString *afterFen) {
+    if (!beforeFen.length || !afterFen.length) return nil;
+    char a[64], b[64];
+    fenBoardParse(beforeFen, a);
+    fenBoardParse(afterFen, b);
 
-    if (gMyColor < 0) { dbg(@"autoplay: color unknown, skip"); return; }
-    int snapSide = fenSideToMove(fenSnap);
-    if (snapSide < 0 || snapSide != gMyColor) { dbg(@"autoplay: not our turn, skip"); return; }
+    // mover = the side NOT to move in afterFen
+    BOOL afterBlack = ([afterFen rangeOfString:@" b "].location != NSNotFound);
+    BOOL moverWhite = afterBlack;
 
-    NSString *chosen = bestmove;
-    BOOL usedRecapture = NO;
-
-    double clockNow = -1.0;
-    if (gFlagMode) readClocks(preferredBoard, &clockNow, NULL);
-    BOOL flagNow = gFlagMode && clockNow >= 0.0 && clockNow <= 10.0;   // fires AT 10s
-
-    if (gAutoRecap && !flagNow) {
-        NSString *recap = findRecapture(fenSnap);
-        if (recap.length >= 4 && ![recap isEqualToString:bestmove]) {
-            chosen = recap;
-            usedRecapture = YES;
-            dbg([NSString stringWithFormat:@"auto recapture: %@", recap]);
-        }
+    int gone[4] = {-1,-1,-1,-1}, got[4] = {-1,-1,-1,-1}, ng = 0, nt = 0, enemyGone = 0;
+    for (int i = 0; i < 64; i++) {
+        char pa = a[i], pb = b[i];
+        if (pa == pb) continue;
+        BOOL paMover = pa && ((moverWhite && isupper((unsigned char)pa)) || (!moverWhite && islower((unsigned char)pa)));
+        BOOL pbMover = pb && ((moverWhite && isupper((unsigned char)pb)) || (!moverWhite && islower((unsigned char)pb)));
+        if (paMover && !pbMover) { if (ng < 4) gone[ng++] = i; }           // our piece left
+        else if (pbMover && !paMover) { if (nt < 4) got[nt++] = i; }       // our piece arrived
+        else if (pa && !pb) enemyGone++;                                    // enemy piece vanished (capture/ep)
+        else if (paMover && pbMover && pa != pb) { gone[ng++] = i; if (ng<4){} } // promotion (type change) — treat from=to below
+        // any other diff (color flip without capture shouldn't happen)
     }
+    if (ng == 0 || nt == 0 || ng > 2 || nt > 2) return nil;
 
-    double delay;
-    if (flagNow) {
-        // true premove band the instant the clock hits 10s — jitter and the
-        // recapture floor are bypassed so the reply is always ~0.1s
-        delay = 0.05 + (arc4random_uniform(1000) / 1000.0) * 0.08;
-        dbg([NSString stringWithFormat:@"flag mode: %.1fs on clock -> premove", clockNow]);
+    int fromSq, toSq; char promo = 0;
+    if (ng == 2 && nt == 2) {
+        // castling: from = king square, to = king's new square
+        int kg = -1, kt = -1;
+        for (int k = 0; k < 2; k++) {
+            if ((moverWhite && a[gone[k]] == 'K') || (!moverWhite && a[gone[k]] == 'k')) kg = gone[k];
+            if ((moverWhite && b[got[k]]  == 'K') || (!moverWhite && b[got[k]]  == 'k')) kt = got[k];
+        }
+        if (kg < 0 || kt < 0) return nil;
+        fromSq = kg; toSq = kt;
+    } else if (ng == 1 && nt == 1) {
+        fromSq = gone[0]; toSq = got[0];
+        // promotion: pawn became a different piece on the target square
+        char fp = a[fromSq], tp = b[toSq];
+        if ((fp == 'P' || fp == 'p') && tp && toupper((unsigned char)tp) != toupper((unsigned char)fp)
+            && (toSq >> 3) == (moverWhite ? 7 : 0))
+            promo = (char)tolower((unsigned char)tp);
     } else {
-        delay = gAutoPlayDelay;
-        if (gAutoPlayJitterEnabled && gAutoPlayJitterRange > 0.0) {
-            double r = gAutoPlayJitterRange;
-            double jit = ((double)arc4random_uniform(2001) / 1000.0 - 1.0) * r;
-            delay += jit;
-        }
-        // ashina-style recapture pacing: never instant, sometimes a deliberate
-        // "double take" pause before taking back
-        if (usedRecapture) {
-            double floorD = 0.35 + (arc4random_uniform(1000) / 1000.0) * 0.25;
-            if (delay < floorD) delay = floorD;
-            if (arc4random_uniform(100) < 30) delay += 0.2 + (arc4random_uniform(1000) / 1000.0) * 0.25;
-        }
+        return nil;
     }
 
-    if (delay < 0.0) delay = 0.0;
-    if (delay > 6.0) delay = 6.0;
-
-    playMoveAttempt(chosen, fenSnap, preferredBoard, delay);
+    char u[8];
+    u[0] = 'a' + (fromSq & 7);  u[1] = '1' + (fromSq >> 3);
+    u[2] = 'a' + (toSq & 7);    u[3] = '1' + (toSq >> 3);
+    u[4] = promo; u[5] = '\0';
+    if (!promo) u[4] = '\0';
+    return [NSString stringWithUTF8String:u];
 }
 
 static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMate, int mateIn,
@@ -2586,7 +2199,6 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     } else {
         dbg(@"no board ref for arrow");
     }
-    tryAutoPlay(bestmove, altMove, gLastFen, board);
 }
 
 static BOOL fenHasBothKings(NSString *fen) {
@@ -2788,12 +2400,6 @@ static void handleEngineLines(const EngineLine *lines, int count, int elo,
                 if (lmate) { mate = YES; mateIn = stmWhite ? lscore : -lscore; }
                 else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
             }
-            // candidate moves (all multipv lines) for the auto-recapture matcher
-            NSMutableArray *cands = [NSMutableArray array];
-            for (int i = 0; i < count; i++)
-                [cands addObject:[NSString stringWithUTF8String:lines[i].move]];
-            gSearchMoves = cands;
-
             applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard);
         }
         if (gTrackQuality)
@@ -2808,7 +2414,7 @@ static void fetchMove(NSString *fen) {
     if (!gEnabled || !fen.length) return;
     if (!fenHasBothKings(fen)) return;
     if (!StockfishFenLegal([fen UTF8String])) { dbg(@"skip illegal pos"); return; }
-    if (isInitialStartFEN(fen)) { gLastAutoPlayed = nil; }
+
     if ([fen isEqualToString:gLastFen]) return;
 
     if (gFetching && gLastFetch && [[NSDate date] timeIntervalSinceDate:gLastFetch] > 5.0) {
@@ -2816,7 +2422,6 @@ static void fetchMove(NSString *fen) {
     }
     if (gFetching) { gPendingFen = [fen copy]; return; }
 
-    gFenPrev = gLastFen;      // position at our previous turn (for recapture detection)
     gLastFen = [fen copy];
     gFetching = YES;
     gLastFetch = [NSDate date];
@@ -2827,23 +2432,10 @@ static void fetchMove(NSString *fen) {
     BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
 
     // opening autopilot: premove-speed book moves while still in book
-    if (tryOpeningBook(fen, drawBoard)) return;
 
     NSInteger depth = gDepth;
     NSInteger searchElo = engineEloForDepth(gDepth);
     NSInteger humanElo = humanEloForDepth(gDepth);
-    if (gFlagMode) {
-        double mine = -1.0;
-        readClocks(drawBoard, &mine, NULL);
-        if (mine >= 0.0 && mine <= 10.0) {
-            // the search itself must finish fast enough for a ~0.1s premove:
-            // shallower as the clock runs out, still full skill
-            if (mine < 5.0) depth = MIN(depth, 9);
-            else            depth = MIN(depth, 12);
-            searchElo = 3500; humanElo = 1900;
-            dbg([NSString stringWithFormat:@"flag mode: %.1fs -> fast full-strength search (d%ld)", mine, (long)depth]);
-        }
-    }
     dbg([NSString stringWithFormat:@"fetch d%ld: %@", (long)depth,
          [fen substringToIndex:MIN(fen.length, 45)]]);
 
@@ -2857,6 +2449,18 @@ static void fetchMove(NSString *fen) {
     EngineResultBlock searchDone = ^(const EngineLine *lines, int count) {
         handleEngineLines(lines, count, (int)humanElo, snap, stmWhite, drawBoard);
     };
+
+    if (gUseKomodo) {
+        KomodoStart();
+        if (KomodoAvailable()) {
+            dbg([NSString stringWithFormat:@"fetch komodo d%ld (positional): %@", (long)depth,
+                 [fen substringToIndex:MIN(fen.length, 45)]]);
+            // personality 4 = "Positional" from the official eight
+            KomodoGo([fen UTF8String], (int)depth, (int)searchElo, 4, multipv, searchDone);
+            return;
+        }
+        dbg(@"komodo binary missing — falling back to Zephyr");
+    }
 
     EngineGo([fen UTF8String], (int)depth, (int)searchElo, multipv, searchDone);
 }
@@ -4103,7 +3707,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.12.0 (Zephyr)");
+    dbg(@"loaded v2.13.0 (Zephyr)");
     EngineStart();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),

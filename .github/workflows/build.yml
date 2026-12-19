@@ -54,9 +54,9 @@ jobs:
           echo "built: $DEB"
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest "$DEB" \
-            --notes "Rolling dev build. Use the v2.12.0 release for the stable download." --title "Zephyr (rolling build)" \
+            --notes "Rolling dev build. Use the v2.13.0 release for the stable download." --title "Zephyr (rolling build)" \
             --prerelease
-          gh release view v2.12.0 >/dev/null 2>&1 \
-            || gh release create v2.12.0 "$DEB" --title "Zephyr v2.12.0" \
+          gh release view v2.13.0 >/dev/null 2>&1 \
+            || gh release create v2.13.0 "$DEB" --title "Zephyr v2.13.0" \
                  --notes "Stockfish 19 engine, Catalan opening autopilot for both colors, auto-recapture, flag mode, full move analysis."
-          gh release upload v2.12.0 "$DEB" --clobber || true
+          gh release upload v2.13.0 "$DEB" --clobber || true

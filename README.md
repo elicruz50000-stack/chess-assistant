@@ -1,32 +1,27 @@
 # Zephyr
 
-A chess assistant for the Chess.com iOS app. It sits on top of the game, draws
-moves as arrows on the board, and can play for you if you let it.
+A chess assistant for the Chess.com iOS app. It sits on top of the game and
+draws the best move as an arrow on the board.
 
 The engine (Stockfish 19, compiled into the tweak) runs entirely on your
 device. Nothing is sent anywhere.
 
 ## What it does
 
-- **Arrows** — shows the best move (up to 3 candidates) on the board each turn,
-  labeled with eval or win %.
-- **Auto Play** — plays the moves for you at whatever pace you set, with random
-  jitter so the timing isn't robotic. The move itself is humanized: it never
-  plays the engine's #1 choice every single time.
-- **Opening Auto** — plays the Catalan for both colors at premove speed
-  (~0.1s per move) while the game is still on book. As White you get the
-  Catalan; as Black you get the matching solid setups (QGD/Slav vs 1.d4,
-  Caro-Kann/Berlin vs 1.e4). The moment the opponent steps off book, the
-  engine takes over.
-- **Auto Recapture** — if the opponent takes a piece (minor or better), it
-  takes back on its own. Never instantly, and sometimes with a little pause,
-  so it reads like a human reaction.
-- **Flag Mode** — when your clock hits 10 seconds, replies switch to true
-  premove speed (~0.1s) with a fast full-strength search.
-- **Move Analysis** — grades every move (Brilliant / Great / Book / Best /
-  Excellent / Good / Forced / Inaccuracy / Miss / Mistake / Blunder), tracks
-  accuracy for the whole game and per phase (opening / middlegame / endgame),
-  chess.com-review style.
+- **Arrows** — one arrow per turn: the engine's top choice (after humanizing),
+  labeled with eval or win %. No second/third arrows, no move playing — you
+  make every move yourself.
+- **Komodo mode** — optional. Flip on "Use Komodo · Positional" and Zephyr
+  hands the position to a Komodo/Dragon binary running as its own process
+  (drop the binary in the app's files, or at
+  `/var/jb/Library/Application Support/Chess/komodo`). Personality is locked
+  to Positional. Missing binary = falls back to Stockfish.
+- **Move Analysis** — grades every move you play (Brilliant / Great / Book /
+  Best / Excellent / Good / Forced / Inaccuracy / Miss / Mistake / Blunder),
+  tracks accuracy for the whole game and per phase (opening / middlegame /
+  endgame). Grading uses two full-strength engine searches per move — the
+  position before your move and after — so the number is honest. "Book" is
+  detected against the Catalan repertoire.
 - Strength dial is **depth 1–20** with approximate CCRL labels. Depth 4 plays
   around 1800; depth 20 is near the engine's ceiling (~3300). Even at 20 it
   stays humanized — the "second best move" dice never fully goes away.
@@ -47,7 +42,7 @@ sideload it.
 
 Open Chess.com, start a game, tap the floating ♟ button. Long-press it to
 pause/resume instantly. The ⚡ preset applies the safe settings in one tap
-(depth 8, Auto Play off).
+(depth 8, arrows only).
 
 > Heads up: this breaks Chess.com's fair-play policy and can get accounts
 > banned. High depth in particular stands out.
@@ -79,7 +74,7 @@ make package FINALPACKAGE=1
 
 | File | What it is |
 |------|-----------|
-| `Tweak.xm` | Board/FEN detection, arrows, settings panel, auto play, book |
+| `Tweak.xm` | Board/FEN detection, arrows, settings panel, book grading, accuracy review |
 | `engine.mm` | Stockfish embedded in-process (search, legal moves, evals) |
 | `web/` | Landing page |
 | `.github/workflows/` | CI: builds the deb + IPA, publishes releases |
@@ -88,4 +83,6 @@ make package FINALPACKAGE=1
 
 Original idea by @epicccccc. Engine is
 [Stockfish](https://stockfishchess.org) (GPL v3 — this project is licensed the
-same because of that linkage).
+same because of that linkage). The optional Komodo mode talks to the
+commercial [Komodo](https://komodochess.com)/Dragon binary if you own one and
+place it on the device.
