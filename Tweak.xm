@@ -1933,28 +1933,6 @@ static void dumpMoveSelectors(id obj, NSString *tag) {
     }
 }
 
-static UITouch *chAcquireFakeTouch(void) {
-    if (!gFakeTouches) gFakeTouches = [NSMutableArray array];
-    UITouch *t = gFakeTouches.firstObject;
-    if (!t) {
-        t = [[UITouch alloc] init];
-        [gFakeTouches addObject:t];
-    }
-    return t;
-}
-
-static void chSetKvc(id obj, NSString *key, id val) {
-    @try {
-        [obj setValue:val forKey:key];
-    } @catch (NSException *e) {
-        static NSMutableSet *sWarnedKeys = nil;
-        if (!sWarnedKeys) sWarnedKeys = [NSMutableSet set];
-        if (![sWarnedKeys containsObject:key]) {
-            [sWarnedKeys addObject:key];
-            dbg([NSString stringWithFormat:@"autoplay: UITouch key '%@' unsupported, skipped", key]);
-        }
-    }
-}
 
 
 // ---------------------------------------------------------------------------
