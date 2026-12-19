@@ -252,10 +252,11 @@ static void resetAccuracy(void) {
 }
 
 static NSString *bookNextMove(NSString *fen);   // fwd (defined in the book section)
+static NSString *inferPlayedMove(NSString *beforeFen, NSString *afterFen);   // fwd (board diff)
 static BOOL beforeBookCheck(NSString *beforeFen, NSString *bookMove, NSString *played) {
     return (bookMove.length >= 4 && played.length >= 4 && [played isEqualToString:bookMove]);
 }
-// Runs after the game search completes — keeps autoplay latency untouched.
+// Records the position the user is about to move from (for grading).
 static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
                          BOOL isMate, int mateIn,
                          double secondWhite, BOOL have2nd, int candCount) {
@@ -1567,10 +1568,12 @@ static NSString *engineName(void) {
         UIStackView *komRow = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self rowTitle:@"Use Komodo · Positional" control:komSwitch]]];
         komRow.axis = UILayoutConstraintAxisVertical; komRow.spacing = 6;
-        [_stack addArrangedSubview:[self group:@[
+        UIStackView *komCol = [[UIStackView alloc] initWithArrangedSubviews:@[
             komRow,
             [self lbl:@"Komodo runs as its own engine process (put the Komodo/Dragon binary at /var/jb/Library/Application Support/Chess/komodo or in the app's files). Personality is locked to Positional. Falls back to Zephyr if the binary is missing."
-                      size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]]];
+                      size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
+        komCol.axis = UILayoutConstraintAxisVertical; komCol.spacing = 6;
+        [_stack addArrangedSubview:[self group:komCol]];
 
         // ---- CONTROLS ----
         [_stack addArrangedSubview:[self sectionLabel:@"Controls"]];
@@ -2098,7 +2101,7 @@ static NSString *inferPlayedMove(NSString *beforeFen, NSString *afterFen) {
     BOOL afterBlack = ([afterFen rangeOfString:@" b "].location != NSNotFound);
     BOOL moverWhite = afterBlack;
 
-    int gone[4] = {-1,-1,-1,-1}, got[4] = {-1,-1,-1,-1}, ng = 0, nt = 0, enemyGone = 0;
+    int gone[4] = {-1,-1,-1,-1}, got[4] = {-1,-1,-1,-1}, ng = 0, nt = 0;
     for (int i = 0; i < 64; i++) {
         char pa = a[i], pb = b[i];
         if (pa == pb) continue;
@@ -2106,9 +2109,7 @@ static NSString *inferPlayedMove(NSString *beforeFen, NSString *afterFen) {
         BOOL pbMover = pb && ((moverWhite && isupper((unsigned char)pb)) || (!moverWhite && islower((unsigned char)pb)));
         if (paMover && !pbMover) { if (ng < 4) gone[ng++] = i; }           // our piece left
         else if (pbMover && !paMover) { if (nt < 4) got[nt++] = i; }       // our piece arrived
-        else if (pa && !pb) enemyGone++;                                    // enemy piece vanished (capture/ep)
-        else if (paMover && pbMover && pa != pb) { gone[ng++] = i; if (ng<4){} } // promotion (type change) — treat from=to below
-        // any other diff (color flip without capture shouldn't happen)
+        // enemy pieces vanishing (capture / en-passant victim) don't need tracking
     }
     if (ng == 0 || nt == 0 || ng > 2 || nt > 2) return nil;
 
@@ -2175,11 +2176,6 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     updateFloatBtn(btnText);
 
     UIView *board = drawBoard;
-    NSString *altMove = nil;
-    if (extraMoves.count > 0) {
-        NSDictionary *c = extraMoves.firstObject;
-        if ([c isKindOfClass:[NSDictionary class]]) altMove = c[@"move"];
-    }
     if (!board || !board.window) board = gDrawBoard ?: gBoardView;
     if (board) {
         BOOL flipped = detectBoardFlipped(board);
