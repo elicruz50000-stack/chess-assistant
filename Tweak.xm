@@ -1881,14 +1881,6 @@ static void setMyColor(NSInteger c, NSString *src) {
     gMyColor = c;
 }
 
-static int fenSideToMove(NSString *fen) {
-    NSArray *parts = [fen componentsSeparatedByString:@" "];
-    if (parts.count < 2) return -1;
-    NSString *f = [parts[1] lowercaseString];
-    if ([f isEqualToString:@"b"]) return 1;
-    if ([f isEqualToString:@"w"]) return 0;
-    return -1;
-}
 
 static NSMutableArray *gFakeTouches = nil;
 
@@ -1964,41 +1956,6 @@ static void chSetKvc(id obj, NSString *key, id val) {
     }
 }
 
-static void chFakeTouchFire(CGPoint ptInWin, UIWindow *win, UITouchPhase phase) {
-    @try {
-        UITouch *touch = chAcquireFakeTouch();
-        chSetKvc(touch, @"_phase", @(phase));
-        chSetKvc(touch, @"_locationInWindow", [NSValue valueWithCGPoint:ptInWin]);
-        chSetKvc(touch, @"_tapCount", @1);
-        chSetKvc(touch, @"_timestamp", @(NSDate.date.timeIntervalSince1970));
-        chSetKvc(touch, @"_window", win);
-
-        UIView *target = [win hitTest:ptInWin withEvent:nil] ?: win;
-        chSetKvc(touch, @"_view", target);
-
-        static UIEvent *sCarrierEvent = nil;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{ sCarrierEvent = [[UIEvent alloc] init]; });
-
-        NSSet *touches = [NSSet setWithObject:touch];
-        switch (phase) {
-            case UITouchPhaseBegan:
-                [target touchesBegan:touches withEvent:sCarrierEvent];
-                break;
-            case UITouchPhaseMoved:
-                [target touchesMoved:touches withEvent:sCarrierEvent];
-                break;
-            case UITouchPhaseCancelled:
-                [target touchesCancelled:touches withEvent:sCarrierEvent];
-                break;
-            default:
-                [target touchesEnded:touches withEvent:sCarrierEvent];
-                break;
-        }
-    } @catch (NSException *e) {
-        dbg([NSString stringWithFormat:@"autoplay touch err: %@", e.reason]);
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Catalan book — kept ONLY for move grading ("Book" category). Nothing here
@@ -2207,10 +2164,6 @@ static BOOL fenHasBothKings(NSString *fen) {
     return K == 1 && k == 1;
 }
 
-static BOOL isInitialStartFEN(NSString *fen) {
-    if (!fen.length) return NO;
-    return [fen hasPrefix:@"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w "];
-}
 
 // SAN for one UCI move in the given position: board state gives piece/capture,
 // Stockfish legal-move enumeration handles disambiguation.
